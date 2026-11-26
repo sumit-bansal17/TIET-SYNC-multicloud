@@ -249,8 +249,8 @@ Continuous Integration and Continuous Deployment workflows are configured in `.g
    - Steps: Typecheck (`tsc --noEmit`), unit/integration test suite (`npm test`), frontend & backend production builds, and Docker build test for both containers.
 
 2. **`deploy-aws.yml`**:
-   - Deploys on merge to `main` using **GitHub OpenID Connect (OIDC)** without committing long-lived AWS keys.
-   - Requires repository secrets: `AWS_OIDC_ROLE_ARN`, `AWS_REGION`, `AWS_FRONTEND_S3_BUCKET`, `AWS_CLOUDFRONT_DISTRIBUTION_ID`.
+   - Deploys on merge to `main` using **AWS IAM User Access Keys**.
+   - Requires repository secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_FRONTEND_S3_BUCKET` (or `S3_FRONTEND_BUCKET`), `AWS_CLOUDFRONT_DISTRIBUTION_ID` (or `CLOUDFRONT_DISTRIBUTION_ID`).
 
 3. **`deploy-gcp.yml`**:
    - Deploys on merge to `main` using **GCP Workload Identity Federation**.

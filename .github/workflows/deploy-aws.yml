@@ -13,7 +13,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write   # Required for AWS OIDC authentication
   contents: read
 
 jobs:
@@ -24,11 +23,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure AWS credentials via OIDC (Zero long-lived secrets)
+      - name: Configure AWS credentials via IAM User Access Keys
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION || 'us-east-1' }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION || 'eu-north-1' }}
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -40,7 +40,7 @@ jobs:
       - name: Build, tag, and push backend image to Amazon ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: tiet-sync-backend
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY || 'tietsync' }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest -f backend/Dockerfile .
@@ -51,10 +51,10 @@ jobs:
       - name: Deploy to Amazon ECS Service
         run: |
           aws ecs update-service \
-            --cluster tiet-sync-production-cluster \
-            --service tiet-sync-production-service \
+            --cluster ${{ secrets.ECS_CLUSTER || 'tiet-sync-production-cluster' }} \
+            --service ${{ secrets.ECS_SERVICE || 'tiet-sync-production-service' }} \
             --force-new-deployment \
-            --region ${{ secrets.AWS_REGION || 'us-east-1' }}
+            --region ${{ secrets.AWS_REGION || 'eu-north-1' }}
 
   deploy-frontend:
     name: Deploy Frontend to S3 & CloudFront
@@ -75,22 +75,25 @@ jobs:
 
       - name: Build Frontend SPA
         env:
-          VITE_API_URL: /api
+          VITE_API_URL: ${{ secrets.VITE_API_URL || '/api' }}
         run: npm run build:frontend
 
-      - name: Configure AWS credentials via OIDC
+      - name: Configure AWS credentials via IAM User Access Keys
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION || 'us-east-1' }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION || 'eu-north-1' }}
 
       - name: Sync Static Assets to S3
         run: |
-          aws s3 sync dist "s3://${{ secrets.AWS_FRONTEND_S3_BUCKET }}" --delete --cache-control "public, max-age=31536000, immutable" --exclude "index.html"
-          aws s3 cp dist/index.html "s3://${{ secrets.AWS_FRONTEND_S3_BUCKET }}/index.html" --cache-control "no-cache, no-store, must-revalidate"
+          TARGET_BUCKET="${{ secrets.AWS_FRONTEND_S3_BUCKET || secrets.S3_FRONTEND_BUCKET }}"
+          aws s3 sync dist "s3://${TARGET_BUCKET}" --delete --cache-control "public, max-age=31536000, immutable" --exclude "index.html"
+          aws s3 cp dist/index.html "s3://${TARGET_BUCKET}/index.html" --cache-control "no-cache, no-store, must-revalidate"
 
       - name: Invalidate CloudFront Cache
         run: |
+          DIST_ID="${{ secrets.AWS_CLOUDFRONT_DISTRIBUTION_ID || secrets.CLOUDFRONT_DISTRIBUTION_ID }}"
           aws cloudfront create-invalidation \
-            --distribution-id ${{ secrets.AWS_CLOUDFRONT_DISTRIBUTION_ID }} \
+            --distribution-id "${DIST_ID}" \
             --paths "/*"

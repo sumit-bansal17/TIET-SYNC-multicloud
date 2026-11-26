@@ -4,7 +4,8 @@ import fs from 'fs';
 import { prisma } from '../prisma.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireRole } from '../middleware/roles.js';
-import { uploadAttachment, uploadsDir } from '../middleware/upload.js';
+import { uploadAttachment, uploadsDir, storageService } from '../middleware/upload.js';
+import { config } from '../config.js';
 import { logAudit } from '../utils/audit.js';
 import { createNotification } from '../utils/notification.js';
 import { getDayOfWeekIndex, getSlotStartEnd, TIME_SLOTS } from '../utils/slots.js';
@@ -282,7 +283,8 @@ requestsRouter.post('/', requireAuth, requireRole('STUDENT', 'ADMIN'), uploadAtt
     let attachmentSize = 0;
 
     if (req.file) {
-      attachmentUrl = `/uploads/${req.file.filename}`;
+      const saved = await storageService.saveFile(req.file, 'attachments');
+      attachmentUrl = saved.url;
       attachmentName = req.file.originalname;
       attachmentSize = Math.round((req.file.size / (1024 * 1024)) * 100) / 100;
     }
@@ -680,6 +682,13 @@ requestsRouter.get('/:id/attachment', requireAuth, async (req: Request, res: Res
       req.user!.id !== request.professorId
     ) {
       return res.status(403).json({ error: 'You are not authorized to download this file.' });
+    }
+
+    // Cloud driver: return presigned URL or redirect
+    if (config.storageDriver === 's3' || config.storageDriver === 'gcs') {
+      const filename = path.basename(request.attachmentUrl);
+      const downloadUrl = await storageService.getDownloadUrl(filename, request.attachmentName || filename);
+      return res.redirect(downloadUrl);
     }
 
     const filename = path.basename(request.attachmentUrl);

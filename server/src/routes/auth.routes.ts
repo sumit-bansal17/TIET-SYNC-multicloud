@@ -31,8 +31,8 @@ function signToken(user: { id: string; role: string }) {
 function setAuthCookie(res: Response, token: string) {
   res.cookie(config.cookieName, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: config.nodeEnv === 'production',
+    sameSite: config.nodeEnv === 'production' ? 'none' : 'lax',
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
@@ -226,7 +226,7 @@ authRouter.post('/login', loginLimiter, validateBody(loginSchema), async (req: R
 
     const isMatch =
       bcrypt.compareSync(password, user.passwordHash) ||
-      (user.email.endsWith('@demo.com') && (password === 'password123' || password === 'demo123'));
+      (config.nodeEnv !== 'production' && user.email.endsWith('@demo.com') && (password === 'password123' || password === 'demo123'));
 
     if (!isMatch) {
       return res.status(401).json({ error: 'Invalid email or password' });

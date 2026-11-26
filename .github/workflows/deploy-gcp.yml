@@ -1,0 +1,87 @@
+name: Deploy to GCP (Cloud Run & Firebase)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'src/**'
+      - 'prisma/**'
+      - 'deploy/gcp/**'
+      - 'backend/**'
+      - 'frontend/**'
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # Required for GCP Workload Identity Federation
+  contents: read
+
+jobs:
+  deploy-backend:
+    name: Deploy Backend to Google Cloud Run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker authentication for Artifact Registry
+        run: gcloud auth configure-docker ${{ secrets.GCP_REGION || 'us-central1' }}-docker.pkg.dev --quiet
+
+      - name: Build and Push Backend Image
+        env:
+          REGION: ${{ secrets.GCP_REGION || 'us-central1' }}
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REPO: tiet-sync
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          IMAGE_URI="$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/backend:$IMAGE_TAG"
+          docker build -t $IMAGE_URI -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPO/backend:latest -f backend/Dockerfile .
+          docker push $IMAGE_URI
+          docker push $REGION-docker.pkg.dev/$PROJECT_ID/$REPO/backend:latest
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy tiet-sync-production-api \
+            --image ${{ secrets.GCP_REGION || 'us-central1' }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/tiet-sync/backend:${{ github.sha }} \
+            --region ${{ secrets.GCP_REGION || 'us-central1' }} \
+            --platform managed \
+            --allow-unauthenticated
+
+  deploy-frontend:
+    name: Deploy Frontend to Firebase Hosting
+    runs-on: ubuntu-latest
+    needs: [deploy-backend]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Frontend SPA
+        env:
+          VITE_API_URL: /api
+        run: npm run build:frontend
+
+      - name: Deploy to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: ${{ secrets.GCP_PROJECT_ID }}

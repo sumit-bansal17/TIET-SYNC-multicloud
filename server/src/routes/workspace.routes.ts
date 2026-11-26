@@ -1,7 +1,9 @@
 import { Router, Request, Response } from 'express';
+import path from 'path';
+import fs from 'fs';
 import { prisma } from '../prisma.js';
 import { requireAuth } from '../middleware/auth.js';
-import { uploadWorkspaceFile, checkStorageQuota, localStorageProvider } from '../middleware/upload.js';
+import { uploadWorkspaceFile, checkStorageQuota, storageService, uploadsDir } from '../middleware/upload.js';
 import { config } from '../config.js';
 
 export const workspaceRouter = Router();
@@ -270,11 +272,13 @@ workspaceRouter.post('/:ownerId/files', requireAuth, checkStorageQuota, uploadWo
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
+    const saved = await storageService.saveFile(req.file, 'workspace');
+
     const file = await prisma.fileUpload.create({
       data: {
         ownerId,
         fileName: req.file.originalname,
-        url: `/uploads/${req.file.filename}`,
+        url: saved.url,
         sizeBytes: req.file.size,
         mimeType: req.file.mimetype || 'application/octet-stream',
       },
@@ -298,12 +302,41 @@ workspaceRouter.delete('/files/:id', requireAuth, async (req: Request, res: Resp
     const file = await prisma.fileUpload.findUnique({ where: { id } });
     if (!file) return res.status(404).json({ error: 'File not found' });
 
-    await localStorageProvider.deleteFile(file.url);
+    await storageService.deleteFile(file.url);
     await prisma.fileUpload.delete({ where: { id } });
 
     res.json({ success: true, message: 'File deleted' });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to delete file' });
+  }
+});
+
+// GET /api/workspace/files/:id/download
+workspaceRouter.get('/files/:id/download', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = req.params.id as string;
+    const file = await prisma.fileUpload.findUnique({ where: { id } });
+    if (!file) return res.status(404).json({ error: 'File not found' });
+
+    if (req.user!.role !== 'ADMIN' && req.user!.id !== file.ownerId) {
+      return res.status(403).json({ error: 'Not authorized to download this file' });
+    }
+
+    if (config.storageDriver === 's3' || config.storageDriver === 'gcs') {
+      const filename = path.basename(file.url);
+      const downloadUrl = await storageService.getDownloadUrl(filename, file.fileName);
+      return res.redirect(downloadUrl);
+    }
+
+    const filename = path.basename(file.url);
+    const filePath = path.join(uploadsDir, filename);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File on disk not found' });
+    }
+
+    res.download(filePath, file.fileName);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to download file' });
   }
 });
 
@@ -383,11 +416,12 @@ workspaceRouter.get('/files', requireAuth, async (req: Request, res: Response) =
 workspaceRouter.post('/files', requireAuth, checkStorageQuota, uploadWorkspaceFile.single('file'), async (req: Request, res: Response) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const saved = await storageService.saveFile(req.file, 'workspace');
     const file = await prisma.fileUpload.create({
       data: {
         ownerId: req.user!.id,
         fileName: req.file.originalname,
-        url: `/uploads/${req.file.filename}`,
+        url: saved.url,
         sizeBytes: req.file.size,
         mimeType: req.file.mimetype || 'application/octet-stream',
       },

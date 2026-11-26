@@ -1,0 +1,94 @@
+services:
+  # 1. PostgreSQL Database Service
+  postgres:
+    image: postgres:16-alpine
+    container_name: tiet_sync_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tiet_sync_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-SecretPassword2026!}
+      POSTGRES_DB: ${POSTGRES_DB:-tiet_sync}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tiet_sync_user} -d ${POSTGRES_DB:-tiet_sync}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Database Migration & Seed Runner (One-shot)
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tiet_sync_migrate
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tiet_sync_user}:${POSTGRES_PASSWORD:-SecretPassword2026!}@postgres:5432/${POSTGRES_DB:-tiet_sync}?schema=public
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@tietsync.internal}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMeProd2026!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "
+        echo 'Running database migrations...' &&
+        npx prisma db push --schema=prisma/schema.postgresql.prisma &&
+        echo 'Running production seed...' &&
+        npx tsx prisma/seed.prod.ts
+      "
+    restart: "no"
+
+  # 3. Express TypeScript Backend API
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tiet_sync_backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 5050
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tiet_sync_user}:${POSTGRES_PASSWORD:-SecretPassword2026!}@postgres:5432/${POSTGRES_DB:-tiet_sync}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-tiet_sync_production_secure_jwt_secret_token_key_2026}
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+      STORAGE_DRIVER: local
+      STORAGE_BUCKET: tiet-sync-local-bucket
+      LOG_LEVEL: info
+      MAX_USER_STORAGE_BYTES: 20971520
+      MAX_UPLOAD_SIZE_BYTES: 10485760
+    volumes:
+      - uploads_data:/app/uploads
+    ports:
+      - "5050:5050"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5050/api/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # 4. React Frontend (Nginx SPA + Reverse Proxy)
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: tiet_sync_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+    driver: local
+  uploads_data:
+    driver: local

@@ -3,11 +3,14 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
+import compression from 'compression';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 
 import { config } from './config.js';
+import { prisma } from './prisma.js';
+import { httpLogger } from './utils/logger.js';
 import { authRouter } from './routes/auth.routes.js';
 import { professorsRouter } from './routes/professors.routes.js';
 import { classroomsRouter } from './routes/classrooms.routes.js';
@@ -21,6 +24,15 @@ import { adminRouter } from './routes/admin.routes.js';
 import { uploadsDir } from './middleware/upload.js';
 
 const app = express();
+
+// Trust reverse proxy (ALB / Cloud Run / Nginx)
+app.set('trust proxy', 1);
+
+// HTTP request logging
+app.use(httpLogger);
+
+// Gzip compression
+app.use(compression());
 
 // Ensure uploads folder exists
 if (!fs.existsSync(uploadsDir)) {
@@ -182,13 +194,33 @@ app.get('/', (req: Request, res: Response) => {
   }
 });
 
-// Health check
+// Liveness probe (Process health)
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
     system: 'TIET-Sync Academic Backend',
     timestamp: new Date().toISOString(),
+    uptime: Math.round(process.uptime()),
   });
+});
+
+// Readiness probe (Database connectivity check)
+app.get('/api/ready', async (_req: Request, res: Response) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      status: 'ready',
+      database: 'connected',
+      system: 'TIET-Sync Academic Backend',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      status: 'unready',
+      database: 'disconnected',
+      error: err.message || 'Database unavailable',
+    });
+  }
 });
 
 // Mount Routes
@@ -257,11 +289,39 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   }
 });
 
-// Start listening
+// Start listening & Graceful Shutdown
+let server: any;
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(config.port, () => {
+  server = app.listen(config.port, () => {
     console.log(`🚀 [TIET-Sync API] Academic TypeScript Server running on http://localhost:${config.port}`);
   });
+
+  const handleShutdown = async (signal: string) => {
+    console.log(`\n🛑 Received ${signal}. Starting graceful shutdown...`);
+    if (server) {
+      server.close(async () => {
+        console.log('HTTP server closed.');
+        try {
+          await prisma.$disconnect();
+          console.log('Database disconnected cleanly.');
+        } catch (e) {
+          console.error('Error disconnecting database:', e);
+        }
+        process.exit(0);
+      });
+    } else {
+      await prisma.$disconnect();
+      process.exit(0);
+    }
+
+    setTimeout(() => {
+      console.error('Graceful shutdown timeout exceeded, forcing exit.');
+      process.exit(1);
+    }, 10000).unref();
+  };
+
+  process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+  process.on('SIGINT', () => handleShutdown('SIGINT'));
 }
 
 export default app;

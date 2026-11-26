@@ -1,63 +1,31 @@
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../prisma.js';
 import { config } from '../config.js';
+import { localUploadsDir, storageService } from '../services/storage.service.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const rootDir = path.resolve(__dirname, '../../..');
-export const uploadsDir = path.join(rootDir, 'uploads');
+export { localUploadsDir, localUploadsDir as uploadsDir, storageService, storageService as localStorageProvider };
 
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-// Storage adapter interface (enables easy swap for S3 / Cloud storage in the future)
-export interface StorageProvider {
-  saveFile(file: Express.Multer.File): Promise<{ url: string; key: string }>;
-  deleteFile(keyOrUrl: string): Promise<boolean>;
-}
-
-export const localStorageProvider: StorageProvider = {
-  async saveFile(file: Express.Multer.File) {
-    return {
-      url: `/uploads/${file.filename}`,
-      key: file.filename,
-    };
-  },
-  async deleteFile(keyOrUrl: string) {
-    try {
-      const filename = path.basename(keyOrUrl);
-      const filePath = path.join(uploadsDir, filename);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  },
-};
-
-const storage = multer.diskStorage({
-  destination: function (_req, _file, cb) {
-    cb(null, uploadsDir);
-  },
-  filename: function (_req, file, cb) {
-    const ext = path.extname(file.originalname);
-    const sanitizedBase = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9_-]/g, '_');
-    cb(null, `${sanitizedBase}_${Date.now()}${ext}`);
-  },
-});
+// Use memory storage for cloud drivers (S3/GCS) and disk storage for local driver
+const storage = config.storageDriver === 'local'
+  ? multer.diskStorage({
+      destination: function (_req, _file, cb) {
+        cb(null, localUploadsDir);
+      },
+      filename: function (_req, file, cb) {
+        const ext = path.extname(file.originalname);
+        const sanitizedBase = path
+          .basename(file.originalname, ext)
+          .replace(/[^a-zA-Z0-9_-]/g, '_');
+        cb(null, `${sanitizedBase}_${Date.now()}${ext}`);
+      },
+    })
+  : multer.memoryStorage();
 
 export const uploadAttachment = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  limits: { fileSize: config.maxUploadSizeBytes }, // 10MB
   fileFilter: (_req, file, cb) => {
     const allowedExtensions = ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.png', '.jpg', '.jpeg'];
     const ext = path.extname(file.originalname).toLowerCase();
@@ -70,7 +38,7 @@ export const uploadAttachment = multer({
 
 export const uploadWorkspaceFile = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB per individual file
+  limits: { fileSize: config.maxUploadSizeBytes }, // 10MB per individual file
 });
 
 /**

@@ -105,7 +105,7 @@ classroomsRouter.get('/:id', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/classrooms (support creating/upserting directly via /api/classrooms)
+// POST /api/classrooms (support creating classrooms directly via /api/classrooms)
 classroomsRouter.post('/', async (req: Request, res: Response) => {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -113,100 +113,51 @@ classroomsRouter.post('/', async (req: Request, res: Response) => {
     res.setHeader('Expires', '0');
 
     const { name, code, block, floor, capacity, type, imageUrl, amenities, directions, location } = req.body;
-    if (!name) return res.status(400).json({ error: 'Classroom name is required' });
+    if (!name || !name.trim()) return res.status(400).json({ error: 'Classroom name is required' });
 
     let roomCode = (code || '').trim().toUpperCase();
-    if (!roomCode) {
+    if (roomCode) {
+      // Check if classroom with this code already exists
+      const existing = await prisma.classroom.findFirst({ where: { code: roomCode } });
+      if (existing) {
+        return res.status(409).json({
+          error: `A classroom with code "${roomCode}" already exists (${existing.name}). Please choose a unique room code.`
+        });
+      }
+    } else {
+      // Auto-generate a guaranteed unique code
       const cleanName = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) || 'ROOM';
-      let candidate = `${cleanName}${Math.floor(100 + Math.random() * 900)}`;
+      let candidate = `${cleanName}-${Math.floor(100 + Math.random() * 900)}`;
       while (await prisma.classroom.findFirst({ where: { code: candidate } })) {
-        candidate = `${cleanName}${Math.floor(100 + Math.random() * 9000)}`;
+        candidate = `${cleanName}-${Math.floor(1000 + Math.random() * 9000)}`;
       }
       roomCode = candidate;
     }
 
     const normalizedType = (type || 'CLASSROOM').replace(/\s+/g, '_').toUpperCase();
-    const existing = await prisma.classroom.findFirst({ where: { code: roomCode } });
 
-    let room;
-    if (existing) {
-      room = await prisma.classroom.update({
-        where: { id: existing.id },
-        data: {
-          name,
-          block: block || existing.block,
-          floor: floor || existing.floor,
-          capacity: capacity !== undefined ? parseInt(String(capacity), 10) : existing.capacity,
-          type: normalizedType || existing.type,
-          imageUrl: imageUrl || existing.imageUrl,
-          location: location || `${block || existing.block} • Room ${roomCode}`,
-          amenities: typeof amenities === 'string' ? amenities : JSON.stringify(amenities || ['Projector', 'Air Conditioned']),
-          directions: directions || existing.directions,
-        },
-      });
-    } else {
-      try {
-        room = await prisma.classroom.create({
-          data: {
-            name,
-            code: roomCode,
-            block: block || 'Block B',
-            floor: floor || 'Ground Floor',
-            capacity: parseInt(String(capacity || 60), 10),
-            type: normalizedType,
-            imageUrl: imageUrl || 'https://images.unsplash.com/photo-1577495508048-b635879837f1?w=600&auto=format&fit=crop&q=80',
-            location: location || `${block || 'Block B'} • Room ${roomCode}`,
-            amenities: typeof amenities === 'string' ? amenities : JSON.stringify(amenities || ['Projector', 'Air Conditioned']),
-            directions: directions || `Navigate to ${block}, look for ${roomCode}.`,
-          },
-        });
-      } catch (createErr: any) {
-        if (createErr.code === 'P2002') {
-          const collision = await prisma.classroom.findFirst({ where: { code: roomCode } });
-          if (collision) {
-            room = await prisma.classroom.update({
-              where: { id: collision.id },
-              data: {
-                name,
-                block: block || collision.block,
-                floor: floor || collision.floor,
-                capacity: capacity !== undefined ? parseInt(String(capacity), 10) : collision.capacity,
-                type: normalizedType || collision.type,
-                imageUrl: imageUrl || collision.imageUrl,
-                location: location || `${block || collision.block} • Room ${roomCode}`,
-                amenities: typeof amenities === 'string' ? amenities : JSON.stringify(amenities || ['Projector', 'Air Conditioned']),
-                directions: directions || collision.directions,
-              },
-            });
-          } else {
-            const fallbackCode = `${roomCode}-${Math.floor(100 + Math.random() * 900)}`;
-            room = await prisma.classroom.create({
-              data: {
-                name,
-                code: fallbackCode,
-                block: block || 'Block B',
-                floor: floor || 'Ground Floor',
-                capacity: parseInt(String(capacity || 60), 10),
-                type: normalizedType,
-                imageUrl: imageUrl || 'https://images.unsplash.com/photo-1577495508048-b635879837f1?w=600&auto=format&fit=crop&q=80',
-                location: location || `${block || 'Block B'} • Room ${fallbackCode}`,
-                amenities: typeof amenities === 'string' ? amenities : JSON.stringify(amenities || ['Projector', 'Air Conditioned']),
-                directions: directions || `Navigate to ${block}, look for ${fallbackCode}.`,
-              },
-            });
-          }
-        } else {
-          throw createErr;
-        }
-      }
-    }
+    const room = await prisma.classroom.create({
+      data: {
+        name: name.trim(),
+        code: roomCode,
+        block: (block || 'Block B').trim(),
+        floor: (floor || 'Ground Floor').trim(),
+        capacity: parseInt(String(capacity || 60), 10),
+        type: normalizedType,
+        imageUrl: imageUrl || 'https://images.unsplash.com/photo-1577495508048-b635879837f1?w=600&auto=format&fit=crop&q=80',
+        location: location || `${block || 'Block B'} • Room ${roomCode}`,
+        amenities: typeof amenities === 'string' ? amenities : JSON.stringify(amenities || ['Projector', 'Air Conditioned']),
+        directions: directions || `Navigate to ${block || 'Block B'}, look for ${roomCode}.`,
+      },
+    });
 
-    res.status(existing ? 200 : 201).json(formatClassroom(room));
+    res.status(201).json(formatClassroom(room));
   } catch (err: any) {
-    if (err.code === 'P2002') {
-      return res.status(409).json({ error: `A classroom with code "${req.body.code}" already exists.` });
+    if (err.code === 'P2002' || (err.message && err.message.includes('Unique constraint'))) {
+      const codeVal = req.body.code ? ` "${req.body.code}"` : '';
+      return res.status(409).json({ error: `A classroom with code${codeVal} already exists. Please choose a unique room code.` });
     }
-    res.status(500).json({ error: err.message || 'Failed to save classroom' });
+    res.status(500).json({ error: 'Failed to save classroom details. Please verify your input.' });
   }
 });
 

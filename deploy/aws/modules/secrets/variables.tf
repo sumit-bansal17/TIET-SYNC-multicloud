@@ -12,3 +12,13 @@ variable "jwt_secret" {
   type      = string
   sensitive = true
 }
+
+variable "admin_email" {
+  type    = string
+  default = "admin@tiet-sync.edu"
+}
+
+variable "admin_password" {
+  type      = string
+  sensitive = true
+}

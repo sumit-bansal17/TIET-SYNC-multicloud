@@ -34,7 +34,7 @@ services:
     command: >
       sh -c "
         echo 'Running database migrations...' &&
-        npx prisma db push --schema=prisma/schema.postgresql.prisma &&
+        npx prisma migrate deploy &&
         echo 'Running production seed...' &&
         npx tsx prisma/seed.prod.ts
       "

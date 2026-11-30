@@ -14,13 +14,16 @@ RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json tsconfig.json tsconfig.server.json ./
 COPY prisma ./prisma
 
+# Use PostgreSQL schema as active Prisma schema inside container
+RUN cp prisma/schema.postgresql.prisma prisma/schema.prisma
+
 # Install all dependencies (including dev for typescript and prisma)
 RUN npm ci
 
 # Copy backend source code
 COPY server ./server
 
-# Generate Prisma Client (supports both PostgreSQL and SQLite schemas)
+# Generate Prisma Client for PostgreSQL
 RUN npx prisma generate
 
 # Compile TypeScript backend into dist/server
@@ -31,8 +34,8 @@ FROM node:20-alpine AS runner
 
 WORKDIR /app
 
-# Install curl for container HEALTHCHECK
-RUN apk add --no-cache curl
+# Install curl for container HEALTHCHECK and openssl for Prisma engines
+RUN apk add --no-cache curl openssl
 
 ENV NODE_ENV=production
 ENV PORT=5050
@@ -40,8 +43,11 @@ ENV PORT=5050
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 
-# Install production dependencies only
-RUN npm ci --omit=dev
+# Use PostgreSQL schema as active Prisma schema inside container
+RUN cp prisma/schema.postgresql.prisma prisma/schema.prisma
+
+# Install production dependencies + prisma CLI & tsx for production migrations/seeding
+RUN npm ci --omit=dev && npm install --no-save prisma@6.19.3 tsx@4.23.15
 
 # Generate Prisma Client in production environment
 RUN npx prisma generate
@@ -62,7 +68,7 @@ USER node
 
 EXPOSE 5050
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:5050/api/ready || exit 1
 
 CMD ["node", "dist/server/index.js"]

@@ -4,7 +4,7 @@ resource "aws_s3_bucket" "uploads" {
   tags = {
     Name        = var.bucket_name
     Environment = var.environment
-    Project     = "TIET-Sync"
+    Project     = "tiet-sync"
   }
 }
 

@@ -47,23 +47,29 @@ app.use(
   })
 );
 
-// Security: CORS (Allow frontend origin and credentials)
+// Security: CORS (Allow configured frontend origins and credentials)
 const allowedOrigins = [
-  config.clientUrl,
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
+  ...config.clientUrl.split(',').map((u) => u.trim()).filter(Boolean),
+  ...(config.nodeEnv !== 'production'
+    ? [
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+      ]
+    : []),
 ];
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, or same-origin)
+      // Allow requests with no origin (same-origin CloudFront/Nginx proxy, curl, healthchecks)
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
+      } else if (config.nodeEnv !== 'production') {
+        callback(null, true);
       } else {
-        callback(null, true); // Permissive for local development convenience
+        callback(new Error(`CORS policy blocked origin: ${origin}`));
       }
     },
     credentials: true,

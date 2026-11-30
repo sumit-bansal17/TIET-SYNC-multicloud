@@ -1,14 +1,9 @@
-output "alb_dns_name" {
-  description = "Public DNS name of the Application Load Balancer"
-  value       = aws_lb.main.dns_name
+output "ecr_repository_url" {
+  value = aws_ecr_repository.backend.repository_url
 }
 
-output "alb_zone_id" {
-  value = aws_lb.main.zone_id
-}
-
-output "ecs_security_group_id" {
-  value = aws_security_group.ecs_tasks.id
+output "ecr_repository_name" {
+  value = aws_ecr_repository.backend.name
 }
 
 output "ecs_cluster_name" {
@@ -17,6 +12,14 @@ output "ecs_cluster_name" {
 
 output "ecs_service_name" {
   value = aws_ecs_service.app.name
+}
+
+output "task_definition_family" {
+  value = aws_ecs_task_definition.app.family
+}
+
+output "log_group_name" {
+  value = aws_cloudwatch_log_group.ecs.name
 }
 
 output "task_execution_role_arn" {

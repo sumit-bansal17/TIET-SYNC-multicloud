@@ -11,9 +11,15 @@ variable "vpc_cidr" {
 }
 
 variable "availability_zones" {
-  description = "List of AZs to use across the region"
+  description = "Optional list of AZs; defaults to first 2 available AZs in region"
   type        = list(string)
-  default     = ["us-east-1a", "us-east-1b"]
+  default     = []
+}
+
+variable "enable_nat_gateway" {
+  description = "Whether to provision a NAT Gateway (false saves ~$32/month)"
+  type        = bool
+  default     = false
 }
 
 variable "public_subnet_cidrs" {

@@ -1,122 +1,17 @@
-# Security Group for Application Load Balancer
-resource "aws_security_group" "alb" {
-  name        = "tiet-sync-${var.environment}-alb-sg"
-  description = "Allow inbound HTTP/HTTPS traffic to ALB"
-  vpc_id      = var.vpc_id
+# ECR Repository for Backend API Container
+resource "aws_ecr_repository" "backend" {
+  name                 = "tiet-sync-backend"
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
 
-  ingress {
-    description      = "HTTP from anywhere"
-    from_port        = 80
-    to_port          = 80
-    protocol         = "tcp"
-    cidr_blocks      = ["0.0.0.0/0"]
-    ipv6_cidr_blocks = ["::/0"]
-  }
-
-  ingress {
-    description      = "HTTPS from anywhere"
-    from_port        = 443
-    to_port          = 443
-    protocol         = "tcp"
-    cidr_blocks      = ["0.0.0.0/0"]
-    ipv6_cidr_blocks = ["::/0"]
-  }
-
-  egress {
-    from_port        = 0
-    to_port          = 0
-    protocol         = "-1"
-    cidr_blocks      = ["0.0.0.0/0"]
-    ipv6_cidr_blocks = ["::/0"]
+  image_scanning_configuration {
+    scan_on_push = true
   }
 
   tags = {
-    Name        = "tiet-sync-${var.environment}-alb-sg"
+    Name        = "tiet-sync-backend"
     Environment = var.environment
-  }
-}
-
-# Security Group for ECS Tasks
-resource "aws_security_group" "ecs_tasks" {
-  name        = "tiet-sync-${var.environment}-ecs-tasks-sg"
-  description = "Allow inbound traffic strictly from ALB to ECS tasks on port 5050"
-  vpc_id      = var.vpc_id
-
-  ingress {
-    description     = "Port 5050 from ALB"
-    from_port       = var.app_port
-    to_port         = var.app_port
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb.id]
-  }
-
-  egress {
-    from_port        = 0
-    to_port          = 0
-    protocol         = "-1"
-    cidr_blocks      = ["0.0.0.0/0"]
-    ipv6_cidr_blocks = ["::/0"]
-  }
-
-  tags = {
-    Name        = "tiet-sync-${var.environment}-ecs-tasks-sg"
-    Environment = var.environment
-  }
-}
-
-# Application Load Balancer
-resource "aws_lb" "main" {
-  name               = "tiet-sync-${var.environment}-alb"
-  internal           = false
-  load_balancer_type = "application"
-  security_groups    = [aws_security_group.alb.id]
-  subnets            = var.public_subnet_ids
-
-  enable_deletion_protection = false
-
-  tags = {
-    Name        = "tiet-sync-${var.environment}-alb"
-    Environment = var.environment
-    Project     = "TIET-Sync"
-  }
-}
-
-# ALB Target Group pointing to port 5050 with /api/ready health check
-resource "aws_lb_target_group" "app" {
-  name        = "tiet-sync-${var.environment}-tg"
-  port        = var.app_port
-  protocol    = "HTTP"
-  vpc_id      = var.vpc_id
-  target_type = "ip"
-
-  health_check {
-    enabled             = true
-    path                = "/api/ready"
-    protocol            = "HTTP"
-    matcher             = "200"
-    interval            = 30
-    timeout             = 5
-    healthy_threshold   = 2
-    unhealthy_threshold = 3
-  }
-
-  deregistration_delay = 30
-
-  tags = {
-    Name        = "tiet-sync-${var.environment}-tg"
-    Environment = var.environment
-  }
-}
-
-# ALB HTTP Listener
-resource "aws_lb_listener" "http" {
-  load_balancer_arn = aws_lb.main.arn
-  port              = 80
-  protocol          = "HTTP"
-
-  default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.app.arn
+    Project     = "tiet-sync"
   }
 }
 
@@ -126,23 +21,25 @@ resource "aws_ecs_cluster" "main" {
 
   setting {
     name  = "containerInsights"
-    value = "enabled"
+    value = "disabled" # Kept disabled for lower CloudWatch costs
   }
 
   tags = {
     Name        = "tiet-sync-${var.environment}-cluster"
     Environment = var.environment
+    Project     = "tiet-sync"
   }
 }
 
 # CloudWatch Log Group
 resource "aws_cloudwatch_log_group" "ecs" {
   name              = "/ecs/tiet-sync-${var.environment}"
-  retention_in_days = 14
+  retention_in_days = 7
 
   tags = {
     Name        = "tiet-sync-${var.environment}-logs"
     Environment = var.environment
+    Project     = "tiet-sync"
   }
 }
 
@@ -162,6 +59,11 @@ resource "aws_iam_role" "ecs_execution" {
       }
     ]
   })
+
+  tags = {
+    Project     = "tiet-sync"
+    Environment = var.environment
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "ecs_execution" {
@@ -172,7 +74,7 @@ resource "aws_iam_role_policy_attachment" "ecs_execution" {
 # Allow Execution Role to read Secrets Manager secrets
 resource "aws_iam_policy" "secrets_access" {
   name        = "tiet-sync-${var.environment}-secrets-access"
-  description = "Allow ECS task execution role to read database and JWT secrets"
+  description = "Allow ECS task execution role to read database, JWT, and admin secrets"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -184,6 +86,11 @@ resource "aws_iam_policy" "secrets_access" {
       }
     ]
   })
+
+  tags = {
+    Project     = "tiet-sync"
+    Environment = var.environment
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "secrets_access" {
@@ -207,6 +114,11 @@ resource "aws_iam_role" "ecs_task" {
       }
     ]
   })
+
+  tags = {
+    Project     = "tiet-sync"
+    Environment = var.environment
+  }
 }
 
 resource "aws_iam_policy" "s3_access" {
@@ -231,6 +143,11 @@ resource "aws_iam_policy" "s3_access" {
       }
     ]
   })
+
+  tags = {
+    Project     = "tiet-sync"
+    Environment = var.environment
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "s3_access" {
@@ -238,7 +155,11 @@ resource "aws_iam_role_policy_attachment" "s3_access" {
   policy_arn = aws_iam_policy.s3_access.arn
 }
 
-# ECS Task Definition
+locals {
+  resolved_image = var.container_image != "" ? var.container_image : "${aws_ecr_repository.backend.repository_url}:latest"
+}
+
+# ECS Task Definition (0.25 vCPU / 0.5 GB Fargate)
 resource "aws_ecs_task_definition" "app" {
   family                   = "tiet-sync-${var.environment}-backend"
   network_mode             = "awsvpc"
@@ -251,7 +172,7 @@ resource "aws_ecs_task_definition" "app" {
   container_definitions = jsonencode([
     {
       name      = "backend"
-      image     = var.container_image
+      image     = local.resolved_image
       essential = true
 
       portMappings = [
@@ -280,6 +201,14 @@ resource "aws_ecs_task_definition" "app" {
         {
           name      = "JWT_SECRET"
           valueFrom = "${var.secrets_arn}:JWT_SECRET::"
+        },
+        {
+          name      = "ADMIN_EMAIL"
+          valueFrom = "${var.secrets_arn}:ADMIN_EMAIL::"
+        },
+        {
+          name      = "ADMIN_PASSWORD"
+          valueFrom = "${var.secrets_arn}:ADMIN_PASSWORD::"
         }
       ]
 
@@ -305,6 +234,7 @@ resource "aws_ecs_task_definition" "app" {
   tags = {
     Name        = "tiet-sync-${var.environment}-backend-task"
     Environment = var.environment
+    Project     = "tiet-sync"
   }
 }
 
@@ -317,13 +247,13 @@ resource "aws_ecs_service" "app" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = var.private_subnet_ids
-    security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = false
+    subnets          = var.subnet_ids
+    security_groups  = [var.ecs_security_group_id]
+    assign_public_ip = var.assign_public_ip
   }
 
   load_balancer {
-    target_group_arn = aws_lb_target_group.app.arn
+    target_group_arn = var.target_group_arn
     container_name   = "backend"
     container_port   = var.app_port
   }
@@ -333,10 +263,9 @@ resource "aws_ecs_service" "app" {
     rollback = true
   }
 
-  depends_on = [aws_lb_listener.http]
-
   tags = {
     Name        = "tiet-sync-${var.environment}-service"
     Environment = var.environment
+    Project     = "tiet-sync"
   }
 }

@@ -5,7 +5,7 @@ resource "aws_s3_bucket" "frontend" {
   tags = {
     Name        = var.bucket_name
     Environment = var.environment
-    Project     = "TIET-Sync"
+    Project     = "tiet-sync"
   }
 }
 

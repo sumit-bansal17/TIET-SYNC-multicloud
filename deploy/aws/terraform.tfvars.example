@@ -1,21 +1,8 @@
-# ==============================================================================
-# AWS Deployment Variables Configuration
-# Copy this file to terraform.tfvars and populate with your project values
-# ==============================================================================
+# Example Terraform Variables for AWS Deployment
+# Copy to terraform.tfvars and adjust as needed.
+# Secrets (db_password, jwt_secret, admin_password) are auto-generated securely if left blank.
 
-aws_region  = "us-east-1"
-environment = "production"
-
-# Database Master Password (RDS PostgreSQL)
-# Must be at least 8 characters, avoiding quotes, slashes, or special shell characters
-db_password = "ChangeMeSecureDBPass2026!"
-
-# Secret for signing JWT tokens
-jwt_secret = "replace_with_a_secure_random_secret_in_production_32_chars_min"
-
-# ECR Container Image URI
-container_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/tiet-sync-backend:latest"
-
-# S3 Buckets (Must be globally unique across all of AWS)
-s3_uploads_bucket_name  = "tiet-sync-prod-uploads-123456789012"
-s3_frontend_bucket_name = "tiet-sync-prod-frontend-123456789012"
+aws_region         = "ap-south-1"
+environment        = "production"
+enable_nat_gateway = false
+admin_email        = "admin@tiet-sync.edu"

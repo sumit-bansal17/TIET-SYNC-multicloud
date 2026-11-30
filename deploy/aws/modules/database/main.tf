@@ -23,19 +23,21 @@ resource "aws_security_group" "rds" {
   tags = {
     Name        = "tiet-sync-${var.environment}-rds-sg"
     Environment = var.environment
+    Project     = "tiet-sync"
   }
 }
 
-# RDS PostgreSQL Instance
+# RDS PostgreSQL Instance (Single AZ, db.t4g.micro, Private Isolated Subnets)
 resource "aws_db_instance" "postgres" {
-  identifier           = "tiet-sync-${var.environment}-postgres"
-  engine               = "postgres"
-  engine_version       = "16.3"
-  instance_class       = var.instance_class
-  allocated_storage    = var.allocated_storage
-  max_allocated_storage = 100
-  storage_type         = "gp3"
-  storage_encrypted    = true
+  identifier            = "tiet-sync-${var.environment}-postgres"
+  engine                = "postgres"
+  engine_version        = "16"
+  instance_class        = var.instance_class
+  allocated_storage     = var.allocated_storage
+  max_allocated_storage = 50
+  storage_type          = "gp3"
+  storage_encrypted     = true
+  multi_az              = false
 
   db_name  = var.db_name
   username = var.db_user
@@ -45,19 +47,17 @@ resource "aws_db_instance" "postgres" {
   vpc_security_group_ids = [aws_security_group.rds.id]
   publicly_accessible    = false
 
-  backup_retention_period = 7
+  backup_retention_period = 1
   backup_window           = "03:00-04:00"
   maintenance_window      = "Mon:04:00-Mon:05:00"
 
   auto_minor_version_upgrade = true
-  skip_final_snapshot        = var.environment != "production"
-  final_snapshot_identifier  = "tiet-sync-${var.environment}-final-snapshot"
-
-  deletion_protection = var.environment == "production"
+  skip_final_snapshot        = true
+  deletion_protection        = false
 
   tags = {
     Name        = "tiet-sync-${var.environment}-postgres"
     Environment = var.environment
-    Project     = "TIET-Sync"
+    Project     = "tiet-sync"
   }
 }

@@ -3,21 +3,27 @@ variable "environment" {
   default = "production"
 }
 
-variable "vpc_id" {
+variable "subnet_ids" {
+  type = list(string)
+}
+
+variable "assign_public_ip" {
+  type    = bool
+  default = true
+}
+
+variable "ecs_security_group_id" {
   type = string
 }
 
-variable "public_subnet_ids" {
-  type = list(string)
-}
-
-variable "private_subnet_ids" {
-  type = list(string)
+variable "target_group_arn" {
+  type = string
 }
 
 variable "container_image" {
-  description = "ECR image URI for backend container"
+  description = "Optional override ECR image URI for backend container"
   type        = string
+  default     = ""
 }
 
 variable "app_port" {

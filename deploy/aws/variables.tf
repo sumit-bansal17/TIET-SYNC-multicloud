@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for all provisioned resources"
   type        = string
-  default     = "us-east-1"
+  default     = "ap-south-1"
 }
 
 variable "environment" {
@@ -10,32 +10,59 @@ variable "environment" {
   default     = "production"
 }
 
+variable "enable_nat_gateway" {
+  description = "Set true for NAT Gateway (~$32/mo); false uses strict-SG public subnets for ECS to minimize cost"
+  type        = bool
+  default     = false
+}
+
+variable "desired_count" {
+  description = "Number of ECS backend tasks (set 0 before pushing first image, then 1)"
+  type        = number
+  default     = 1
+}
+
 variable "db_password" {
-  description = "Master password for PostgreSQL RDS instance"
+  description = "Optional custom DB password; auto-generated via random_password if empty"
   type        = string
+  default     = ""
   sensitive   = true
 }
 
 variable "jwt_secret" {
-  description = "Secret key for signing JWT tokens"
+  description = "Optional custom 64-char JWT secret; auto-generated if empty"
   type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "admin_email" {
+  description = "Email for the initial production Admin user"
+  type        = string
+  default     = "admin@tiet-sync.edu"
+}
+
+variable "admin_password" {
+  description = "Optional custom initial Admin password; auto-generated if empty"
+  type        = string
+  default     = ""
   sensitive   = true
 }
 
 variable "container_image" {
-  description = "ECR image URI for backend container"
+  description = "Optional ECR image URI override; defaults to the Terraform-managed ECR repository"
   type        = string
-  default     = "123456789012.dkr.ecr.us-east-1.amazonaws.com/tiet-sync-backend:latest"
+  default     = ""
 }
 
 variable "s3_uploads_bucket_name" {
-  description = "Name for the private uploads S3 bucket"
+  description = "Optional globally unique uploads S3 bucket name"
   type        = string
-  default     = "tiet-sync-prod-uploads-us-east-1"
+  default     = ""
 }
 
 variable "s3_frontend_bucket_name" {
-  description = "Name for the frontend static hosting S3 bucket"
+  description = "Optional globally unique frontend S3 bucket name"
   type        = string
-  default     = "tiet-sync-prod-frontend-us-east-1"
+  default     = ""
 }

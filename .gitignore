@@ -12,3 +12,8 @@ prisma/dev.db
 prisma/dev.db-journal
 coverage/
 .vite/
+# Terraform generated files
+**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log

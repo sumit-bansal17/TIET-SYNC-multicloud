@@ -67,10 +67,16 @@ timetableRouter.put('/me/cell', requireAuth, validateBody(cellSchema), async (re
     const dayNum = typeof day === 'string' ? DAYS_OF_WEEK.indexOf(day) : day;
     const cleanDay = dayNum >= 0 ? dayNum : 0;
     const periodNum = parseInt(String(periodIndex), 10);
-    const timeSlot = TIME_SLOTS[periodNum] || '8:00-8:50';
+    if (dayNum < 0 || dayNum >= DAYS_OF_WEEK.length || !Number.isInteger(dayNum) || !TIME_SLOTS[periodNum]) {
+      return res.status(400).json({ error: 'Invalid day or period' });
+    }
+    const timeSlot = TIME_SLOTS[periodNum];
 
     let entry;
     if (id) {
+      const existing = await prisma.timetableEntry.findUnique({ where: { id }, select: { ownerId: true } });
+      if (!existing) return res.status(404).json({ error: 'Timetable cell not found' });
+      if (existing.ownerId !== ownerId) return res.status(403).json({ error: 'Forbidden' });
       entry = await prisma.timetableEntry.update({
         where: { id },
         data: {
@@ -122,7 +128,7 @@ timetableRouter.put('/me/cell', requireAuth, validateBody(cellSchema), async (re
 
     res.json(formatTimetableEntry(entry));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to save timetable cell' });
+    res.status(500).json({ error: 'Failed to save timetable cell' });
   }
 });
 
@@ -204,7 +210,7 @@ timetableRouter.post('/me/import', requireAuth, async (req: Request, res: Respon
 
     res.json({ success: true, count: created.length, entries: created.map(formatTimetableEntry) });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to import timetable' });
+    res.status(500).json({ error: 'Failed to import timetable' });
   }
 });
 
@@ -246,7 +252,7 @@ timetableRouter.get('/professors/:id/availability', requireAuth, async (req: Req
     if (!result) return res.status(404).json({ error: 'Professor not found' });
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to compute availability' });
+    res.status(500).json({ error: 'Failed to compute availability' });
   }
 });
 
@@ -272,13 +278,18 @@ timetableRouter.post('/office-hours', requireAuth, requireRole('PROFESSOR', 'ADM
 
     res.status(201).json(created);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to add office hour' });
+    res.status(500).json({ error: 'Failed to add office hour' });
   }
 });
 
 timetableRouter.put('/office-hours/:id', requireAuth, requireRole('PROFESSOR', 'ADMIN'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.officeHour.findUnique({ where: { id }, include: { professor: { select: { userId: true } } } });
+    if (!existing) return res.status(404).json({ error: 'Office hour not found' });
+    if (req.user!.role !== 'ADMIN' && existing.professor.userId !== req.user!.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const { day, startTime, endTime, isAvailable } = req.body;
     const dayNum = typeof day === 'string' ? DAYS_OF_WEEK.indexOf(day) : day;
 
@@ -297,9 +308,14 @@ timetableRouter.put('/office-hours/:id', requireAuth, requireRole('PROFESSOR', '
   }
 });
 
-timetableRouter.delete('/office-hours/:id', requireAuth, async (req: Request, res: Response) => {
+timetableRouter.delete('/office-hours/:id', requireAuth, requireRole('PROFESSOR', 'ADMIN'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.officeHour.findUnique({ where: { id }, include: { professor: { select: { userId: true } } } });
+    if (!existing) return res.status(404).json({ error: 'Office hour not found' });
+    if (req.user!.role !== 'ADMIN' && existing.professor.userId !== req.user!.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     await prisma.officeHour.delete({ where: { id } });
     res.json({ success: true, message: 'Office hour deleted' });
   } catch (err: any) {
@@ -324,13 +340,18 @@ timetableRouter.post('/blocked-dates', requireAuth, requireRole('PROFESSOR', 'AD
 
     res.status(201).json(created);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to block date' });
+    res.status(500).json({ error: 'Failed to block date' });
   }
 });
 
 timetableRouter.put('/blocked-dates/:id', requireAuth, requireRole('PROFESSOR', 'ADMIN'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.blockedDate.findUnique({ where: { id }, include: { professor: { select: { userId: true } } } });
+    if (!existing) return res.status(404).json({ error: 'Blocked date not found' });
+    if (req.user!.role !== 'ADMIN' && existing.professor.userId !== req.user!.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const { date, reason } = req.body;
     const updated = await prisma.blockedDate.update({
       where: { id },
@@ -345,9 +366,14 @@ timetableRouter.put('/blocked-dates/:id', requireAuth, requireRole('PROFESSOR', 
   }
 });
 
-timetableRouter.delete('/blocked-dates/:id', requireAuth, async (req: Request, res: Response) => {
+timetableRouter.delete('/blocked-dates/:id', requireAuth, requireRole('PROFESSOR', 'ADMIN'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.blockedDate.findUnique({ where: { id }, include: { professor: { select: { userId: true } } } });
+    if (!existing) return res.status(404).json({ error: 'Blocked date not found' });
+    if (req.user!.role !== 'ADMIN' && existing.professor.userId !== req.user!.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     await prisma.blockedDate.delete({ where: { id } });
     res.json({ success: true, message: 'Blocked date removed' });
   } catch (err: any) {

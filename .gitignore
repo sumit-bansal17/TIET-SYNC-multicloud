@@ -17,3 +17,6 @@ coverage/
 *.tfstate
 *.tfstate.*
 crash.log
+# Local test artifacts
+/test-results/
+/playwright-report/

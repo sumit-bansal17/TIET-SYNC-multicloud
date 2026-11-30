@@ -38,7 +38,7 @@ export async function fetchApi<T = any>(endpoint: string, options: RequestInit =
       credentials: 'include',
     });
 
-    if (res.status === 401) {
+    if (res.status === 401 && !['/auth/login', '/auth/register'].includes(endpoint)) {
       setToken(null);
       localStorage.removeItem('tiet_sync_academic_user');
       // If not already on auth page, redirect
@@ -114,6 +114,7 @@ export const api = {
   deleteProfessor: (id: string) => fetchApi(`/admin/professors/${id}`, { method: 'DELETE' }),
 
   // Students
+  getStudentDirectory: () => fetchApi('/students'),
   getStudents: () => fetchApi('/admin/students'),
   createStudent: (data: any) => fetchApi('/admin/students', { method: 'POST', body: JSON.stringify(data) }),
   updateStudent: (id: string, data: any) => fetchApi(`/admin/students/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -123,7 +124,7 @@ export const api = {
   // Timetables
   getTimetable: (ownerId: string) => fetchApi(`/timetables/${ownerId}`),
   getMyTimetable: () => fetchApi('/timetable/me'),
-  saveTimetableEntry: (entry: any) => fetchApi('/timetables/entry', { method: 'POST', body: JSON.stringify(entry) }),
+  saveTimetableEntry: (entry: any) => fetchApi('/timetable/me/cell', { method: 'PUT', body: JSON.stringify(entry) }),
   deleteTimetableEntry: (id: string) => fetchApi(`/timetables/entry/${id}`, { method: 'DELETE' }),
   bulkSaveTimetable: (ownerId: string, entries: any[]) => fetchApi('/timetables/bulk', { method: 'POST', body: JSON.stringify({ ownerId, entries }) }),
   getProfessorAvailability: (profId: string, date: string) => fetchApi(`/timetable/professors/${profId}/availability?date=${date}`),
@@ -163,6 +164,9 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(proposed),
     }),
+  respondToReschedule: (id: string, accept: boolean) =>
+    fetchApi(`/requests/${id}/respond-reschedule`, { method: 'PATCH', body: JSON.stringify({ accept }) }),
+  requestAttachmentUrl: (id: string) => `${API_BASE}/requests/${id}/attachment`,
   cancelRequest: (id: string) =>
     fetchApi(`/requests/${id}/cancel`, {
       method: 'PATCH',

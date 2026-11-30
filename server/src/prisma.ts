@@ -1,10 +1,10 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-dotenv.config({ path: path.join(rootDir, '.env') });
+if (process.env.NODE_ENV !== 'test') dotenv.config({ path: path.join(rootDir, '.env') });
 
 /**
  * Prisma CLI resolves SQLite paths relative to prisma/schema.prisma.
@@ -19,7 +19,13 @@ export function resolveDatabaseUrl() {
   return `file:${path.join(rootDir, 'prisma', 'dev.db')}`;
 }
 
-export const prisma = new PrismaClient({
+const memoryAdapter = process.env.NODE_ENV === 'test' && process.env.DATABASE_URL === 'file::memory:?cache=shared'
+  ? new (await import('@prisma/adapter-libsql')).PrismaLibSQL({ url: 'file::memory:?cache=shared' })
+  : undefined;
+
+const clientOptions: Prisma.PrismaClientOptions = memoryAdapter ? { adapter: memoryAdapter } : {
   datasources: { db: { url: resolveDatabaseUrl() } },
   log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-});
+};
+
+export const prisma = new PrismaClient(clientOptions);

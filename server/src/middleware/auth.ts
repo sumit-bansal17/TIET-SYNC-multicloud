@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { verifySession } from '../utils/session.js';
 import { config } from '../config.js';
 import { prisma } from '../prisma.js';
 
@@ -34,13 +34,6 @@ function extractToken(req: Request): string | undefined {
   return undefined;
 }
 
-function verifyJwt(token: string): { id: string; role: string } {
-  return jwt.verify(token, config.jwtSecret, {
-    issuer: config.jwtIssuer,
-    audience: config.jwtAudience,
-  }) as { id: string; role: string };
-}
-
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
     const token = extractToken(req);
@@ -48,7 +41,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return res.status(401).json({ error: 'Authentication required. Please sign in.' });
     }
 
-    const decoded = verifyJwt(token);
+    const decoded = verifySession(token);
     const user = await prisma.user.findUnique({
       where: { id: decoded.id },
       select: { id: true, email: true, name: true, role: true, avatarUrl: true, status: true },
@@ -70,7 +63,7 @@ export function optionalAuth(req: Request, res: Response, next: NextFunction) {
   if (!token) return next();
 
   try {
-    const decoded = verifyJwt(token);
+    const decoded = verifySession(token);
     prisma.user
       .findUnique({
         where: { id: decoded.id },

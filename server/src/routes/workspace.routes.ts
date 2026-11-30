@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { prisma } from '../prisma.js';
 import { requireAuth } from '../middleware/auth.js';
-import { uploadWorkspaceFile, checkStorageQuota, storageService, uploadsDir } from '../middleware/upload.js';
+import { uploadWorkspaceFile, storageService, uploadsDir } from '../middleware/upload.js';
 import { config } from '../config.js';
 
 export const workspaceRouter = Router();
@@ -45,58 +45,6 @@ workspaceRouter.get('/storage-used', requireAuth, async (req: Request, res: Resp
 });
 
 // GET /api/workspace/:ownerId
-workspaceRouter.get('/:ownerId', requireAuth, async (req: Request, res: Response) => {
-  try {
-    const ownerId = req.params.ownerId as string;
-    if (!assertWorkspaceOwner(req, ownerId)) {
-      return res.status(403).json({ error: 'You can only access your own workspace' });
-    }
-
-    const [tasks, notes, links, files] = await Promise.all([
-      prisma.task.findMany({ where: { userId: ownerId }, orderBy: { createdAt: 'desc' } }),
-      prisma.note.findMany({ where: { userId: ownerId }, orderBy: { updatedAt: 'desc' } }),
-      prisma.link.findMany({ where: { userId: ownerId }, orderBy: { createdAt: 'desc' } }),
-      prisma.fileUpload.findMany({ where: { ownerId }, orderBy: { createdAt: 'desc' } }),
-    ]);
-
-    const quota = await getUserStorageInfo(ownerId);
-
-    res.json({
-      tasks: tasks.map((t) => ({
-        id: t.id,
-        ownerId: t.userId,
-        label: t.title,
-        sub: t.dueDate || 'Academic Work',
-        category: t.category,
-        is_done: t.done,
-        done: t.done,
-      })),
-      notes: notes.map((n) => ({
-        id: n.id,
-        ownerId: n.userId,
-        title: n.title,
-        content: n.content,
-      })),
-      links: links.map((l) => ({
-        id: l.id,
-        ownerId: l.userId,
-        title: l.title,
-        url: l.url,
-      })),
-      files: files.map((f) => ({
-        id: f.id,
-        ownerId: f.ownerId,
-        name: f.fileName,
-        size: Math.round((f.sizeBytes / (1024 * 1024)) * 100) / 100,
-        url: f.url,
-      })),
-      quota,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: 'Failed to fetch workspace items' });
-  }
-});
-
 // =================== TASKS ===================
 workspaceRouter.post('/:ownerId/tasks', requireAuth, async (req: Request, res: Response) => {
   try {
@@ -136,6 +84,9 @@ workspaceRouter.patch('/tasks/:id', requireAuth, async (req: Request, res: Respo
     const { is_done, done, label, title, sub, dueDate, category } = req.body;
     const isDoneVal = done !== undefined ? done : is_done;
 
+    const existing = await prisma.task.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Task not found' });
+    if (!assertWorkspaceOwner(req, existing.userId)) return res.status(403).json({ error: 'Forbidden' });
     const task = await prisma.task.update({
       where: { id },
       data: {
@@ -163,6 +114,9 @@ workspaceRouter.patch('/tasks/:id', requireAuth, async (req: Request, res: Respo
 workspaceRouter.delete('/tasks/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.task.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Task not found' });
+    if (!assertWorkspaceOwner(req, existing.userId)) return res.status(403).json({ error: 'Forbidden' });
     await prisma.task.delete({ where: { id } });
     res.json({ success: true });
   } catch (err: any) {
@@ -175,6 +129,8 @@ workspaceRouter.post('/:ownerId/notes', requireAuth, async (req: Request, res: R
   try {
     const ownerId = req.params.ownerId as string;
     const { title, content } = req.body;
+
+    if (!assertWorkspaceOwner(req, ownerId)) return res.status(403).json({ error: 'Forbidden' });
 
     const note = await prisma.note.create({
       data: {
@@ -200,6 +156,9 @@ workspaceRouter.patch('/notes/:id', requireAuth, async (req: Request, res: Respo
     const id = req.params.id as string;
     const { title, content } = req.body;
 
+    const existing = await prisma.note.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Note not found' });
+    if (!assertWorkspaceOwner(req, existing.userId)) return res.status(403).json({ error: 'Forbidden' });
     const note = await prisma.note.update({
       where: { id },
       data: {
@@ -222,6 +181,9 @@ workspaceRouter.patch('/notes/:id', requireAuth, async (req: Request, res: Respo
 workspaceRouter.delete('/notes/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.note.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Note not found' });
+    if (!assertWorkspaceOwner(req, existing.userId)) return res.status(403).json({ error: 'Forbidden' });
     await prisma.note.delete({ where: { id } });
     res.json({ success: true });
   } catch (err: any) {
@@ -234,6 +196,8 @@ workspaceRouter.post('/:ownerId/links', requireAuth, async (req: Request, res: R
   try {
     const ownerId = req.params.ownerId as string;
     const { title, url } = req.body;
+
+    if (!assertWorkspaceOwner(req, ownerId)) return res.status(403).json({ error: 'Forbidden' });
 
     const link = await prisma.link.create({
       data: {
@@ -257,6 +221,9 @@ workspaceRouter.post('/:ownerId/links', requireAuth, async (req: Request, res: R
 workspaceRouter.delete('/links/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const existing = await prisma.link.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Link not found' });
+    if (!assertWorkspaceOwner(req, existing.userId)) return res.status(403).json({ error: 'Forbidden' });
     await prisma.link.delete({ where: { id } });
     res.json({ success: true });
   } catch (err: any) {
@@ -265,36 +232,45 @@ workspaceRouter.delete('/links/:id', requireAuth, async (req: Request, res: Resp
 });
 
 // =================== FILES & 20MB QUOTA ===================
-workspaceRouter.post('/:ownerId/files', requireAuth, checkStorageQuota, uploadWorkspaceFile.single('file'), async (req: Request, res: Response) => {
+async function uploadFile(req: Request, res: Response) {
+  const ownerId = String(req.params.ownerId || req.user!.id);
+  if (!assertWorkspaceOwner(req, ownerId)) return res.status(403).json({ error: 'Forbidden' });
+  const payload = req.file;
+  if (!payload) return res.status(400).json({ error: 'No file uploaded' });
+
+  let savedKey: string | undefined;
   try {
-    const ownerId = req.params.ownerId as string;
-    if (!req.file) {
-      return res.status(400).json({ error: 'No file uploaded' });
+    const saved = await storageService.saveFile(payload, 'workspace');
+    savedKey = saved.key;
+    const result = await prisma.$transaction(async (tx) => {
+      const { _sum } = await tx.fileUpload.aggregate({ where: { ownerId }, _sum: { sizeBytes: true } });
+      const usedBytes = _sum.sizeBytes || 0;
+      if (usedBytes + payload.size > config.maxUserStorageBytes) return { usedBytes };
+      const file = await tx.fileUpload.create({
+        data: { ownerId, fileName: payload.originalname, url: saved.url, sizeBytes: payload.size, mimeType: payload.mimetype },
+      });
+      return { file };
+    }, { isolationLevel: 'Serializable' });
+    if (!result.file) {
+      await storageService.deleteFile(saved.key);
+      return res.status(400).json({
+        error: 'Storage quota exceeded. Delete existing files before uploading more.',
+        usedBytes: result.usedBytes,
+        maxBytes: config.maxUserStorageBytes,
+      });
     }
-
-    const saved = await storageService.saveFile(req.file, 'workspace');
-
-    const file = await prisma.fileUpload.create({
-      data: {
-        ownerId,
-        fileName: req.file.originalname,
-        url: saved.url,
-        sizeBytes: req.file.size,
-        mimeType: req.file.mimetype || 'application/octet-stream',
-      },
-    });
-
+    const file = result.file;
     res.status(201).json({
-      id: file.id,
-      ownerId: file.ownerId,
-      name: file.fileName,
-      size: Math.round((file.sizeBytes / (1024 * 1024)) * 100) / 100,
-      url: file.url,
+      id: file.id, ownerId: file.ownerId, name: file.fileName,
+      size: Math.round((file.sizeBytes / (1024 * 1024)) * 100) / 100, url: file.url,
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'File upload failed' });
+    if (savedKey) await storageService.deleteFile(savedKey);
+    res.status(err.code === 'P2034' ? 409 : 500).json({ error: 'File upload failed' });
   }
-});
+}
+
+workspaceRouter.post('/:ownerId/files', requireAuth, uploadWorkspaceFile.single('file'), uploadFile);
 
 workspaceRouter.delete('/files/:id', requireAuth, async (req: Request, res: Response) => {
   try {
@@ -302,7 +278,9 @@ workspaceRouter.delete('/files/:id', requireAuth, async (req: Request, res: Resp
     const file = await prisma.fileUpload.findUnique({ where: { id } });
     if (!file) return res.status(404).json({ error: 'File not found' });
 
-    await storageService.deleteFile(file.url);
+    if (!assertWorkspaceOwner(req, file.ownerId)) return res.status(403).json({ error: 'Forbidden' });
+    const key = file.url.startsWith('/uploads/') ? file.url.slice('/uploads/'.length) : `workspace/${path.basename(file.url)}`;
+    await storageService.deleteFile(key);
     await prisma.fileUpload.delete({ where: { id } });
 
     res.json({ success: true, message: 'File deleted' });
@@ -324,12 +302,13 @@ workspaceRouter.get('/files/:id/download', requireAuth, async (req: Request, res
 
     if (config.storageDriver === 's3' || config.storageDriver === 'gcs') {
       const filename = path.basename(file.url);
-      const downloadUrl = await storageService.getDownloadUrl(filename, file.fileName);
+      const downloadUrl = await storageService.getDownloadUrl(`workspace/${filename}`, file.fileName);
       return res.redirect(downloadUrl);
     }
 
     const filename = path.basename(file.url);
-    const filePath = path.join(uploadsDir, filename);
+    const subfolder = file.url.startsWith('/uploads/workspace/') ? 'workspace' : '';
+    const filePath = path.join(uploadsDir, subfolder, filename);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File on disk not found' });
     }
@@ -413,21 +392,56 @@ workspaceRouter.get('/files', requireAuth, async (req: Request, res: Response) =
   }
 });
 
-workspaceRouter.post('/files', requireAuth, checkStorageQuota, uploadWorkspaceFile.single('file'), async (req: Request, res: Response) => {
+workspaceRouter.post('/files', requireAuth, uploadWorkspaceFile.single('file'), uploadFile);
+
+workspaceRouter.get('/:ownerId', requireAuth, async (req: Request, res: Response) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    const saved = await storageService.saveFile(req.file, 'workspace');
-    const file = await prisma.fileUpload.create({
-      data: {
-        ownerId: req.user!.id,
-        fileName: req.file.originalname,
-        url: saved.url,
-        sizeBytes: req.file.size,
-        mimeType: req.file.mimetype || 'application/octet-stream',
-      },
+    const ownerId = req.params.ownerId as string;
+    if (!assertWorkspaceOwner(req, ownerId)) {
+      return res.status(403).json({ error: 'You can only access your own workspace' });
+    }
+
+    const [tasks, notes, links, files] = await Promise.all([
+      prisma.task.findMany({ where: { userId: ownerId }, orderBy: { createdAt: 'desc' } }),
+      prisma.note.findMany({ where: { userId: ownerId }, orderBy: { updatedAt: 'desc' } }),
+      prisma.link.findMany({ where: { userId: ownerId }, orderBy: { createdAt: 'desc' } }),
+      prisma.fileUpload.findMany({ where: { ownerId }, orderBy: { createdAt: 'desc' } }),
+    ]);
+
+    const quota = await getUserStorageInfo(ownerId);
+
+    res.json({
+      tasks: tasks.map((t) => ({
+        id: t.id,
+        ownerId: t.userId,
+        label: t.title,
+        sub: t.dueDate || 'Academic Work',
+        category: t.category,
+        is_done: t.done,
+        done: t.done,
+      })),
+      notes: notes.map((n) => ({
+        id: n.id,
+        ownerId: n.userId,
+        title: n.title,
+        content: n.content,
+      })),
+      links: links.map((l) => ({
+        id: l.id,
+        ownerId: l.userId,
+        title: l.title,
+        url: l.url,
+      })),
+      files: files.map((f) => ({
+        id: f.id,
+        ownerId: f.ownerId,
+        name: f.fileName,
+        size: Math.round((f.sizeBytes / (1024 * 1024)) * 100) / 100,
+        url: f.url,
+      })),
+      quota,
     });
-    res.status(201).json({ id: file.id, ownerId: file.ownerId, name: file.fileName, size: Math.round((file.sizeBytes / (1024 * 1024)) * 100) / 100, url: file.url });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'File upload failed' });
+    res.status(500).json({ error: 'Failed to fetch workspace items' });
   }
 });

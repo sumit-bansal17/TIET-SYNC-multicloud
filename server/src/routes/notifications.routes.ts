@@ -29,9 +29,10 @@ notificationsRouter.get('/', requireAuth, async (req: Request, res: Response) =>
 });
 
 // GET /api/notifications/:userId (backward compatibility)
-notificationsRouter.get('/:userId', async (req: Request, res: Response) => {
+notificationsRouter.get('/:userId', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = req.params.userId as string;
+    if (req.user!.id !== userId) return res.status(403).json({ error: 'Forbidden' });
     const notifs = await prisma.notification.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
@@ -54,13 +55,14 @@ notificationsRouter.get('/:userId', async (req: Request, res: Response) => {
 });
 
 // PATCH /api/notifications/:id/read
-notificationsRouter.patch('/:id/read', async (req: Request, res: Response) => {
+notificationsRouter.patch('/:id/read', requireAuth, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    await prisma.notification.update({
-      where: { id },
+    const result = await prisma.notification.updateMany({
+      where: { id, userId: req.user!.id },
       data: { isRead: true },
     });
+    if (!result.count) return res.status(404).json({ error: 'Notification not found' });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to mark notification read' });
@@ -81,9 +83,10 @@ notificationsRouter.post('/read-all', requireAuth, async (req: Request, res: Res
 });
 
 // POST /api/notifications/:userId/read-all (backward compatibility)
-notificationsRouter.post('/:userId/read-all', async (req: Request, res: Response) => {
+notificationsRouter.post('/:userId/read-all', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = req.params.userId as string;
+    if (req.user!.id !== userId) return res.status(403).json({ error: 'Forbidden' });
     await prisma.notification.updateMany({
       where: { userId },
       data: { isRead: true },

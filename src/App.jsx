@@ -11,11 +11,9 @@ import {
 
 import {
   timeSlots, daysOfWeek, defaultStudent, defaultProfessor, defaultAdmin,
-  initialClassrooms, initialProfessors, initialStudents, initialTimetable,
-  initialRequests, initialTasks, initialNotes, initialLinks, initialFiles,
-  initialNotifications, initialDepartments, initialAuditLogs
+  initialClassrooms, initialStudents, initialDepartments, initialAuditLogs
 } from './data';
-import { api } from './api';
+import { api, getToken } from './api';
 
 export const matchDay = (tDay, targetDay) => {
   if (tDay === undefined || tDay === null || !targetDay) return false;
@@ -51,17 +49,26 @@ export function AppProvider({ children }) {
   const [departments, setDepartments] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [professorsError, setProfessorsError] = useState('');
 
   // Sync with backend API
   const syncData = async (activeUser = user) => {
+    const signedIn = Boolean(getToken());
+    const isAdmin = signedIn && activeUser?.role === 'admin';
     try {
       const [cls, profs, studs, depts, logs, reqs] = await Promise.all([
         api.getClassrooms().catch(() => initialClassrooms),
-        api.getProfessors().catch(() => initialProfessors),
-        api.getStudents().catch(() => initialStudents),
-        api.getDepartments().catch(() => initialDepartments),
-        api.getAuditLogs().catch(() => initialAuditLogs),
-        api.getRequests().catch(() => initialRequests),
+        api.getProfessors().then((result) => {
+          setProfessorsError('');
+          return result;
+        }).catch(() => {
+          setProfessorsError('Faculty directory is unavailable.');
+          return [];
+        }),
+        isAdmin ? api.getStudents().catch(() => initialStudents) : activeUser?.role === 'professor' && signedIn ? api.getStudentDirectory().catch(() => []) : [],
+        isAdmin ? api.getDepartments().catch(() => initialDepartments) : [],
+        isAdmin ? api.getAuditLogs().catch(() => initialAuditLogs) : [],
+        signedIn ? api.getRequests().catch(() => []) : [],
       ]);
       if (cls) setClassrooms(cls);
       if (profs) setProfessors(profs);
@@ -70,7 +77,7 @@ export function AppProvider({ children }) {
       if (logs) setAuditLogs(logs);
       if (reqs) setMeetingRequests(reqs);
 
-      const targetId = activeUser?.id;
+      const targetId = signedIn ? activeUser?.id : null;
       if (targetId) {
         const [ttRes, wsRes, notifRes] = await Promise.all([
           api.getTimetable(targetId).catch(() => null),
@@ -99,7 +106,7 @@ export function AppProvider({ children }) {
 
   // Periodic notification polling every 30 seconds
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || !getToken()) return;
     const interval = setInterval(async () => {
       try {
         const notifs = await api.getNotifications(user.id);
@@ -225,7 +232,7 @@ export function AppProvider({ children }) {
     <AppContext.Provider value={{
       user, loginUser, logoutUser,
       classrooms, setClassrooms,
-      professors, setProfessors,
+      professors, setProfessors, isLoading, professorsError,
       students, setStudents,
       timetables, setTimetables,
       meetingRequests, setMeetingRequests,
@@ -359,7 +366,7 @@ function PageLayout({ children }) {
         <div className="flex items-center gap-4">
           {/* Notifications Bell */}
           <div ref={notifRef} className="relative">
-            <button onClick={() => setNotificationsOpen(!notificationsOpen)} className="relative p-2 rounded-none bg-transparent border-none cursor-pointer text-secondary hover:bg-neutral/40 transition-colors" title="Notifications">
+            <button onClick={() => setNotificationsOpen(!notificationsOpen)} className="relative p-2 rounded-none bg-transparent border-none cursor-pointer text-secondary hover:bg-neutral/40 transition-colors" title="Notifications" aria-label="Notifications">
               <Bell size={18} />
               {unreadCount > 0 && <span className="absolute top-1 right-1 w-3.5 h-3.5 rounded-none bg-primary text-white text-[9px] font-bold flex items-center justify-center">{unreadCount}</span>}
             </button>
@@ -645,7 +652,7 @@ function StudentLogin() {
           <div>
             <label className="label-sm text-secondary block mb-1">Thapar Student Email</label>
             <input
-              type="email"
+              type="email" data-testid="login-email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input-academic w-full"
@@ -655,7 +662,7 @@ function StudentLogin() {
           <div>
             <label className="label-sm text-secondary block mb-1">Password</label>
             <input
-              type="password"
+              type="password" data-testid="login-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="input-academic w-full"
@@ -850,7 +857,7 @@ function ProfessorLogin() {
           <div>
             <label className="label-sm text-secondary block mb-1">Faculty Official Email</label>
             <input
-              type="email"
+              type="email" data-testid="login-email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input-academic w-full"
@@ -860,7 +867,7 @@ function ProfessorLogin() {
           <div>
             <label className="label-sm text-secondary block mb-1">Password</label>
             <input
-              type="password"
+              type="password" data-testid="login-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="input-academic w-full"
@@ -1070,7 +1077,7 @@ function AdminLogin() {
           <div>
             <label className="label-sm text-secondary block mb-1">Administrator Email</label>
             <input
-              type="email"
+              type="email" data-testid="login-email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input-academic w-full"
@@ -1080,7 +1087,7 @@ function AdminLogin() {
           <div>
             <label className="label-sm text-secondary block mb-1">Password</label>
             <input
-              type="password"
+              type="password" data-testid="login-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="input-academic w-full"
@@ -1769,6 +1776,7 @@ function WorkspacePage() {
                   return (
                     <td
                       key={day}
+                      data-testid={`timetable-${day}-${periodIdx}`}
                       onClick={() => openCellModal(day, periodIdx)}
                       className={`p-1.5 border-l border-neutral cursor-pointer transition-colors h-14 align-top ${isWeekend ? 'bg-neutral/10' : 'hover:bg-primary/5'} ${entry ? 'bg-muted/40' : ''}`}>
                       {entry ? (
@@ -2322,8 +2330,14 @@ function CalendarPage() {
 // ==========================================
 // 8. PROFESSOR DIRECTORY & MEETING SCHEDULER
 // ==========================================
+function nextBookingDate() {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
 function ProfessorsDirectory() {
-  const { professors, classrooms, timetables, checkSlotConflict, meetingRequests, setMeetingRequests, addNotification, addAuditLog, user } = useApp();
+  const { professors, isLoading, professorsError, classrooms, timetables, checkSlotConflict, meetingRequests, setMeetingRequests, addNotification, addAuditLog, user } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState('All');
   const [sortOption, setSortOption] = useState('az');
@@ -2333,12 +2347,13 @@ function ProfessorsDirectory() {
   const [bookingProf, setBookingProf] = useState(null); // Meeting request modal
 
   // Form states for booking
-  const [reqDate, setReqDate] = useState('2026-11-16');
+  const [reqDate, setReqDate] = useState(nextBookingDate);
   const [reqSlot, setReqSlot] = useState(timeSlots[0]);
   const [reqReason, setReqReason] = useState('');
   const [reqType, setReqType] = useState('Doubt');
   const [attachedFile, setAttachedFile] = useState(null);
-  const [conflictWarning, setConflictWarning] = useState(null);
+  const [availability, setAvailability] = useState(null);
+  const [fileError, setFileError] = useState('');
 
   const departments = ['All', 'CSED', 'Physics', 'Mathematics', 'Electronics', 'Mechanical'];
 
@@ -2358,21 +2373,44 @@ function ProfessorsDirectory() {
       });
   }, [professors, searchTerm, selectedDept, sortOption]);
 
-  // Live conflict evaluation whenever date or slot changes
   useEffect(() => {
-    if (bookingProf && reqDate && reqSlot) {
-      const conflict = checkSlotConflict(bookingProf.id, user?.id, reqDate, reqSlot);
-      setConflictWarning(conflict.hasConflict ? conflict.reason : null);
-    }
-  }, [bookingProf, reqDate, reqSlot, user, checkSlotConflict]);
+    if (!bookingProf || !reqDate) return;
+    let active = true;
+    api.getProfessorAvailability(bookingProf.id, reqDate)
+      .then((result) => { if (active) setAvailability(result); })
+      .catch(() => { if (active) setAvailability(null); });
+    return () => { active = false; };
+  }, [bookingProf, reqDate]);
+
+  const getConflict = (slot) => {
+    if (!bookingProf || !reqDate) return null;
+    const ownConflict = checkSlotConflict(bookingProf.id, user?.id, reqDate, slot);
+    if (ownConflict.hasConflict) return ownConflict.reason;
+    return availability?.professorId === bookingProf.id && availability.date === reqDate
+      ? availability.slots.find((item) => item.timeSlot === slot && item.status === 'BUSY')?.reason
+      : null;
+  };
+  const conflictWarning = getConflict(reqSlot);
+
+  const handleAttachment = (event) => {
+    const file = event.target.files?.[0];
+    const error = file && !/\.(pdf|docx?|pptx?|png|jpe?g)$/i.test(file.name)
+      ? 'Invalid file type. Choose a supported document or image.'
+      : file?.size > 10 * 1024 * 1024 ? 'The attachment exceeds 10 MB.' : '';
+    setFileError(error);
+    setAttachedFile(error ? null : file || null);
+    if (error) event.target.value = '';
+  };
 
   const handleOpenBooking = (prof) => {
     setBookingProf(prof);
-    setReqDate('2026-11-16');
+    setReqDate(nextBookingDate());
     setReqSlot(timeSlots[0]);
     setReqReason('');
     setReqType('Doubt');
     setAttachedFile(null);
+    setFileError('');
+    setAvailability(null);
   };
 
   const handleSubmitMeetingRequest = async (e) => {
@@ -2382,11 +2420,7 @@ function ProfessorsDirectory() {
       return;
     }
 
-    if (conflictWarning) {
-      if (!confirm(`Warning: There is a slot conflict:\n"${conflictWarning}"\nDo you still wish to submit as pending?`)) {
-        return;
-      }
-    }
+    if (conflictWarning || fileError) return;
 
     try {
       const fd = new FormData();
@@ -2455,6 +2489,11 @@ function ProfessorsDirectory() {
           ))}
         </div>
       </div>
+
+      {isLoading && <p role="status" className="body-sm text-secondary">Loading faculty directory…</p>}
+      {professorsError && <p role="alert" className="body-sm text-secondary">{professorsError}</p>}
+      {!isLoading && !professorsError && filteredProfessors.length === 0 &&
+        <p className="body-sm text-secondary">No professors match your filters.</p>}
 
       {/* 4-Column Card Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -2623,7 +2662,7 @@ function ProfessorsDirectory() {
                 <div>
                   <label className="label-sm text-secondary block mb-1">Appointment Date</label>
                   <input
-                    type="date"
+                    type="date" data-testid="booking-date"
                     value={reqDate}
                     onChange={(e) => setReqDate(e.target.value)}
                     className="input-academic w-full"
@@ -2632,12 +2671,12 @@ function ProfessorsDirectory() {
                 </div>
                 <div>
                   <label className="label-sm text-secondary block mb-1">Time Slot (13 Periods)</label>
-                  <select
+                  <select data-testid="booking-slot"
                     value={reqSlot}
                     onChange={(e) => setReqSlot(e.target.value)}
                     className="input-academic w-full">
                     {timeSlots.map((ts) => (
-                      <option key={ts} value={ts}>{ts}</option>
+                      <option key={ts} value={ts} disabled={Boolean(getConflict(ts))}>{ts}</option>
                     ))}
                   </select>
                 </div>
@@ -2690,10 +2729,12 @@ function ProfessorsDirectory() {
                 </label>
                 <input
                   type="file"
-                  accept=".pdf,.doc,.docx,.ppt,.pptx"
-                  onChange={(e) => setAttachedFile(e.target.files?.[0] || null)}
+                  data-testid="booking-attachment"
+                  accept=".pdf,.doc,.docx,.ppt,.pptx,.png,.jpg,.jpeg"
+                  onChange={handleAttachment}
                   className="input-academic w-full text-xs"
                 />
+                {fileError && <p role="alert" className="text-xs text-red-700">{fileError}</p>}
                 {attachedFile && (
                   <div className="text-[11px] text-emerald-700 mt-1">
                     Attached: {attachedFile.name} ({(attachedFile.size / (1024 * 1024)).toFixed(2)} MB)
@@ -2705,7 +2746,7 @@ function ProfessorsDirectory() {
                 <button type="button" onClick={() => setBookingProf(null)} className="btn-secondary text-xs">
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary text-xs">
+                <button type="submit" disabled={Boolean(conflictWarning || fileError)} className="btn-primary text-xs">
                   Submit Meeting Request
                 </button>
               </div>
@@ -2727,7 +2768,7 @@ function RequestsPage() {
   const [rejectRemark, setRejectRemark] = useState('');
   const [reschedulingReq, setReschedulingReq] = useState(null);
   const [newReschedSlot, setNewReschedSlot] = useState(timeSlots[0]);
-  const [newReschedDate, setNewReschedDate] = useState('2026-11-17');
+  const [newReschedDate, setNewReschedDate] = useState(nextBookingDate);
 
   const isProfessor = user?.role === 'professor';
 
@@ -2787,6 +2828,15 @@ function RequestsPage() {
     }
   };
 
+  const handleProposalResponse = async (req, accept) => {
+    try {
+      const updated = await api.respondToReschedule(req.id, accept);
+      setMeetingRequests((items) => items.map((item) => item.id === req.id ? updated : item));
+    } catch (err) {
+      alert(err.message || 'Failed to respond to reschedule');
+    }
+  };
+
   const handleCancelRequest = async (req) => {
     if (confirm('Are you sure you want to cancel this consultation request?')) {
       try {
@@ -2842,6 +2892,7 @@ function RequestsPage() {
           userRequests.map((req) => (
             <div
               key={req.id}
+              data-testid="request-card"
               className="card-academic p-5 bg-white border border-neutral flex flex-col justify-between gap-4">
               <div className="flex flex-col sm:flex-row justify-between items-start gap-3">
                 <div>
@@ -2874,7 +2925,7 @@ function RequestsPage() {
                   {req.attachmentName && (
                     <div className="mt-2 text-xs flex items-center gap-1.5 text-primary">
                       <FileText size={14} />
-                      <a href={req.attachmentUrl || '#'} download className="underline hover:text-secondary">
+                      <a href={api.requestAttachmentUrl(req.id)} download className="underline hover:text-secondary">
                         {req.attachmentName} ({req.attachmentSize} MB)
                       </a>
                     </div>
@@ -2895,6 +2946,14 @@ function RequestsPage() {
                       <button onClick={() => setRejectingReq(req)} className="btn-secondary text-xs text-red-700">
                         Reject with Remark
                       </button>
+                    </>
+                  )}
+
+                  {!isProfessor && req.status === 'reschedule_proposed' && (
+                    <>
+                      <span>Proposed {req.proposedDate} ({req.proposedSlot})</span>
+                      <button onClick={() => handleProposalResponse(req, true)} className="btn-primary text-xs">Agree to New Time</button>
+                      <button onClick={() => handleProposalResponse(req, false)} className="btn-secondary text-xs">Decline New Time</button>
                     </>
                   )}
 
@@ -3974,6 +4033,13 @@ function AdminAuditLogPage() {
 // ==========================================
 // 12. ROOT APPLICATION WITH ROUTING
 // ==========================================
+function RoleRoute({ role, children }) {
+  const { user } = useApp();
+  if (!user || !getToken()) return <Navigate to="/auth" replace />;
+  if (user.role === role) return children;
+  return <Navigate to={user.role === 'admin' ? '/admin/dashboard' : user.role === 'professor' ? '/faculty/dashboard' : '/dashboard'} replace />;
+}
+
 export default function App() {
   return (
     <AppProvider>
@@ -3993,24 +4059,24 @@ export default function App() {
             <Route path="/auth/admin-login" element={<AdminLogin />} />
 
             {/* Student & Faculty Overview / Academic Routes ONLY */}
-            <Route path="/dashboard" element={<StudentDashboard />} />
-            <Route path="/faculty/dashboard" element={<FacultyDashboard />} />
+            <Route path="/dashboard" element={<RoleRoute role="student"><StudentDashboard /></RoleRoute>} />
+            <Route path="/faculty/dashboard" element={<RoleRoute role="professor"><FacultyDashboard /></RoleRoute>} />
             <Route path="/classroom" element={<ClassroomFinder />} />
             <Route path="/workspace" element={<WorkspacePage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/professors" element={<ProfessorsDirectory />} />
-            <Route path="/students" element={<StudentsDirectory />} />
+            <Route path="/students" element={<RoleRoute role="professor"><StudentsDirectory /></RoleRoute>} />
 
             {/* Admin Management Routes */}
-            <Route path="/admin/dashboard" element={<AdminDashboard />} />
-            <Route path="/admin/students" element={<AdminStudentsPage />} />
-            <Route path="/admin/professors" element={<AdminProfessorsPage />} />
-            <Route path="/admin/classrooms" element={<AdminClassroomsPage />} />
-            <Route path="/admin/requests" element={<AdminRequestsPage />} />
-            <Route path="/admin/timetables" element={<AdminTimetablesPage />} />
-            <Route path="/admin/departments" element={<AdminDepartmentsPage />} />
-            <Route path="/admin/audit-log" element={<AdminAuditLogPage />} />
+            <Route path="/admin/dashboard" element={<RoleRoute role="admin"><AdminDashboard /></RoleRoute>} />
+            <Route path="/admin/students" element={<RoleRoute role="admin"><AdminStudentsPage /></RoleRoute>} />
+            <Route path="/admin/professors" element={<RoleRoute role="admin"><AdminProfessorsPage /></RoleRoute>} />
+            <Route path="/admin/classrooms" element={<RoleRoute role="admin"><AdminClassroomsPage /></RoleRoute>} />
+            <Route path="/admin/requests" element={<RoleRoute role="admin"><AdminRequestsPage /></RoleRoute>} />
+            <Route path="/admin/timetables" element={<RoleRoute role="admin"><AdminTimetablesPage /></RoleRoute>} />
+            <Route path="/admin/departments" element={<RoleRoute role="admin"><AdminDepartmentsPage /></RoleRoute>} />
+            <Route path="/admin/audit-log" element={<RoleRoute role="admin"><AdminAuditLogPage /></RoleRoute>} />
 
             {/* Catch-all redirect */}
             <Route path="*" element={<Navigate to="/dashboard" replace />} />

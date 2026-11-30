@@ -61,9 +61,8 @@ npm run client
 ```
 
 ### 5. Run Verification Test Suite
-```bash
-npm run test
-```
+
+Follow [How to run the tests](#how-to-run-the-tests) for isolated fixtures and browser setup.
 
 ---
 
@@ -261,28 +260,38 @@ All endpoints are prefixed with `/api`.
 
 ---
 
-## ✅ Verification & Testing Checklist
+## Verification and testing
 
-The system has been verified through automated end-to-end tests (`npm run test`):
+The [test execution report](docs/testing/TEST_REPORT.md) records the latest test counts, coverage, load results, and open findings. The [test case catalog](docs/testing/TEST_CASES.md) links named regression cases to those results.
 
-| Test Case | Status | Verified Outcome |
-| :--- | :---: | :--- |
-| **Student Login** | `PASS` | Authenticated with `student@demo.com` / `demo123`, issued JWT token, passwordHash omitted |
-| **Professor Login** | `PASS` | Authenticated with `professor@demo.com` / `demo123`, issued JWT token |
-| **Admin Login** | `PASS` | Authenticated with `admin@demo.com` / `demo123`, issued JWT token |
-| **Classroom Directory** | `PASS` | Fetched 12 seeded classrooms and computing labs with capacity & block info |
-| **Professor Directory** | `PASS` | Fetched 10 seeded professors across CSED, Physics, Mathematics, Electronics, Mechanical |
-| **Availability Engine** | `PASS` | Evaluated 13 daily slots against classes, office hours, and existing bookings |
-| **Create Meeting Request** | `PASS` | Student created request with date validation and conflict checks |
-| **Student Class Conflict** | `PASS` | Server blocked consultation overlapping student's lecture with `STUDENT_CLASS_CONFLICT` |
-| **Past Date Prevention** | `PASS` | Server rejected requests for dates in the past with `PAST_DATE` |
-| **Accept Meeting Request** | `PASS` | Professor accepted request, locking slot and issuing notification to student |
-| **Double Booking Prevention**| `PASS` | Transactional check blocked second request on the same slot with 409 Conflict |
-| **Automated Notifications** | `PASS` | Notification created for student upon acceptance |
-| **System Audit Logging** | `PASS` | Audit log record created for request submission and acceptance |
-| **Admin Add Professor** | `PASS` | Admin created new professor profile |
-| **Hard-Delete Professor** | `PASS` | Admin deleted professor with no history -> Hard deleted from DB |
-| **Soft-Delete Professor** | `PASS` | Admin deleted professor with history -> Soft-deleted (`status: INACTIVE`), history preserved |
-| **20 MB Storage Meter** | `PASS` | Quota calculation verified against uploaded files |
-| **Frontend Production Build**| `PASS` | `npm run build` completed cleanly in 1.2s with zero errors |
-| **TypeScript Compilation** | `PASS` | `tsc --noEmit` passed with 0 errors across server and client |
+---
+
+## How to run the tests
+
+Use Node.js 22 or newer. Install the lockfile dependencies, generate the SQLite Prisma client, and install Chromium once per workstation.
+
+```bash
+npm ci
+npm exec prisma generate -- --schema prisma/schema.prisma
+npm exec playwright install -- chromium
+```
+
+| Command | Runs |
+| --- | --- |
+| `npm test` | Backend unit, integration, API and frontend component tests |
+| `npm run test:unit` | Backend unit cases |
+| `npm run test:api` | Integration and API cases through Supertest |
+| `npm run test:frontend` | React Testing Library cases with MSW |
+| `npm run test:e2e` | Nine browser scenarios and four axe scans |
+| `npm run test:coverage` | Functional tests and HTML, text, and LCOV reports |
+| `npm run test:load` | 30-second local autocannon benchmark |
+| `npm run lint` and `npm run typecheck` | Static checks |
+
+The suites start isolated fixtures automatically. The browser run uses localhost ports 13000 and 15050, and Supertest opens ephemeral ports. No app servers, database seed commands, or development credentials are needed. Reports appear in `coverage/{backend,frontend}/`, `playwright-report/`, and `test-results/`. See the [test plan](docs/testing/TEST_PLAN.md) and [verified run report](docs/testing/TEST_REPORT.md).
+
+To regenerate the course report after coverage, browser, and load runs, collect the requested advisory audit and run the report generator. The audit exits nonzero when it finds advisories.
+
+```bash
+npm audit --json > test-results/npm-audit.json
+npm run test:report
+```

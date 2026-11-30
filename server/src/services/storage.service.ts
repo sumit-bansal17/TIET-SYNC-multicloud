@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
@@ -11,7 +12,9 @@ import { logger } from '../utils/logger.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../..');
-export const localUploadsDir = path.join(rootDir, 'uploads');
+export const localUploadsDir = config.nodeEnv === 'test' && process.env.TEST_UPLOADS_DIR
+  ? process.env.TEST_UPLOADS_DIR
+  : path.join(rootDir, 'uploads');
 
 if (!fs.existsSync(localUploadsDir)) {
   fs.mkdirSync(localUploadsDir, { recursive: true });
@@ -52,7 +55,7 @@ export class LocalStorageDriver implements IStorageService {
     const sanitizedBase = path
       .basename(file.originalname, ext)
       .replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `${sanitizedBase}_${Date.now()}${ext}`;
+    const filename = `${sanitizedBase}_${randomUUID()}${ext}`;
     const targetFolder = folder ? path.join(this.baseDir, folder) : this.baseDir;
 
     if (!fs.existsSync(targetFolder)) {
@@ -130,7 +133,7 @@ export class S3StorageDriver implements IStorageService {
     const sanitizedBase = path
       .basename(file.originalname, ext)
       .replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `${sanitizedBase}_${Date.now()}${ext}`;
+    const filename = `${sanitizedBase}_${randomUUID()}${ext}`;
     const key = folder ? `${folder}/${filename}` : filename;
 
     const body = file.buffer || (file.path ? fs.createReadStream(file.path) : Buffer.from(''));
@@ -216,7 +219,7 @@ export class GCSStorageDriver implements IStorageService {
     const sanitizedBase = path
       .basename(file.originalname, ext)
       .replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `${sanitizedBase}_${Date.now()}${ext}`;
+    const filename = `${sanitizedBase}_${randomUUID()}${ext}`;
     const key = folder ? `${folder}/${filename}` : filename;
 
     const bucket = this.gcs.bucket(this.bucketName);

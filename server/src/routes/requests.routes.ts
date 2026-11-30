@@ -8,26 +8,11 @@ import { uploadAttachment, uploadsDir, storageService } from '../middleware/uplo
 import { config } from '../config.js';
 import { logAudit } from '../utils/audit.js';
 import { createNotification } from '../utils/notification.js';
-import { getDayOfWeekIndex, getSlotStartEnd, TIME_SLOTS } from '../utils/slots.js';
+import { getSlotStartEnd } from '../utils/slots.js';
+
+import { assertTransition, checkMeetingConflict, isMeetingDate, isMeetingSlot } from '../utils/request-rules.js';
 
 export const requestsRouter = Router();
-
-const ALLOWED_TRANSITIONS: Record<string, string[]> = {
-  PENDING: ['ACCEPTED', 'REJECTED', 'CANCELLED', 'RESCHEDULE_PROPOSED', 'PENDING'],
-  RESCHEDULE_PROPOSED: ['PENDING', 'CANCELLED', 'ACCEPTED'],
-  ACCEPTED: ['CANCELLED'],
-  REJECTED: [],
-  CANCELLED: [],
-};
-
-function assertTransition(from: string, to: string) {
-  const allowed = ALLOWED_TRANSITIONS[from] || [];
-  if (!allowed.includes(to)) {
-    const err: any = new Error(`Invalid status transition: ${from} → ${to}`);
-    err.status = 409;
-    throw err;
-  }
-}
 
 function formatRequest(r: any) {
   return {
@@ -58,97 +43,6 @@ function formatRequest(r: any) {
   };
 }
 
-/**
- * Validates whether a time slot has a conflict with classes, blocked dates, or accepted meetings
- */
-async function checkConflictInternal(professorId: string, studentId: string | undefined, date: string, timeSlot: string) {
-  // 1. Check if date is in the past
-  const todayStr = new Date().toISOString().split('T')[0];
-  if (date < todayStr) {
-    return { hasConflict: true, type: 'PAST_DATE', reason: 'Meeting date must be in the future.' };
-  }
-
-  const dayIndex = getDayOfWeekIndex(date);
-  const periodIndex = TIME_SLOTS.indexOf(timeSlot);
-
-  // 2. Check Professor Blocked Dates
-  const prof = await prisma.user.findUnique({
-    where: { id: professorId },
-    include: {
-      professorProfile: {
-        include: { blockedDates: true, officeHours: true },
-      },
-      timetableEntries: {
-        where: { day: dayIndex },
-      },
-    },
-  });
-
-  if (!prof) {
-    return { hasConflict: true, type: 'NOT_FOUND', reason: 'Professor not found.' };
-  }
-
-  const blocked = prof.professorProfile?.blockedDates.find((b) => b.date === date);
-  if (blocked) {
-    return {
-      hasConflict: true,
-      type: 'PROFESSOR_BLOCKED',
-      reason: `Professor is unavailable on this date (${blocked.reason}).`,
-    };
-  }
-
-  // 3. Check Professor Teaching Classes at this period
-  if (periodIndex >= 0) {
-    const profClass = prof.timetableEntries.find((t) => t.periodIndex === periodIndex);
-    if (profClass) {
-      return {
-        hasConflict: true,
-        type: 'PROFESSOR_CLASS_CONFLICT',
-        reason: `Professor is teaching "${profClass.subject}" at this period.`,
-      };
-    }
-  }
-
-  // 4. Check Professor already has an ACCEPTED meeting at this slot
-  const profAcceptedMeeting = await prisma.meetingRequest.findFirst({
-    where: {
-      professorId,
-      date,
-      timeSlot,
-      status: 'ACCEPTED',
-    },
-  });
-
-  if (profAcceptedMeeting) {
-    return {
-      hasConflict: true,
-      type: 'PROFESSOR_MEETING_BUSY',
-      reason: 'This consultation slot is already booked and confirmed with another student.',
-    };
-  }
-
-  // 5. Check Student's own class schedule conflict (if studentId provided)
-  if (studentId && periodIndex >= 0) {
-    const studentClass = await prisma.timetableEntry.findFirst({
-      where: {
-        ownerId: studentId,
-        day: dayIndex,
-        periodIndex,
-      },
-    });
-
-    if (studentClass) {
-      return {
-        hasConflict: true,
-        type: 'STUDENT_CLASS_CONFLICT',
-        reason: `You have a scheduled academic class "${studentClass.subject}" at this time.`,
-      };
-    }
-  }
-
-  return { hasConflict: false };
-}
-
 // GET /api/requests/check-conflict
 requestsRouter.get('/check-conflict', requireAuth, async (req: Request, res: Response) => {
   const { professorId, studentId, date, timeSlot } = req.query as {
@@ -158,11 +52,11 @@ requestsRouter.get('/check-conflict', requireAuth, async (req: Request, res: Res
     timeSlot?: string;
   };
 
-  if (!professorId || !date || !timeSlot) {
+  if (!professorId || !isMeetingDate(date) || !isMeetingSlot(timeSlot)) {
     return res.status(400).json({ error: 'professorId, date, and timeSlot required' });
   }
 
-  const result = await checkConflictInternal(professorId, studentId, date, timeSlot);
+  const result = await checkMeetingConflict(professorId, req.user!.role === 'ADMIN' ? studentId : req.user!.id, date, timeSlot);
   res.json(result);
 });
 
@@ -263,17 +157,17 @@ requestsRouter.post('/', requireAuth, requireRole('STUDENT', 'ADMIN'), uploadAtt
       timeSlot,
       reason,
       type,
-    } = req.body;
+    } = req.body || {};
 
     const studentId = req.user!.role === 'ADMIN' && req.body.studentId ? req.body.studentId : req.user!.id;
-    if (!studentId || !professorId || !date || !timeSlot || !reason) {
+    if (!studentId || typeof professorId !== 'string' || !professorId || !isMeetingDate(date) || !isMeetingSlot(timeSlot) || typeof reason !== 'string' || !reason.trim()) {
       return res.status(400).json({
         error: 'Missing mandatory fields: studentId, professorId, date, timeSlot, and reason are required.',
       });
     }
 
     // Enforce Conflict Validation Rule
-    const conflict = await checkConflictInternal(professorId, studentId, date, timeSlot);
+    const conflict = await checkMeetingConflict(professorId, studentId, date, timeSlot);
     if (conflict.hasConflict) {
       return res.status(409).json({ error: conflict.reason, conflictType: conflict.type });
     }
@@ -292,7 +186,7 @@ requestsRouter.post('/', requireAuth, requireRole('STUDENT', 'ADMIN'), uploadAtt
     const slotHours = getSlotStartEnd(timeSlot);
 
     let meetingType = 'DOUBT';
-    const typeUpper = (type || '').toUpperCase();
+    const typeUpper = (typeof type === 'string' ? type : '').toUpperCase();
     if (typeUpper.includes('PROJECT')) meetingType = 'PROJECT';
     else if (typeUpper.includes('GUIDANCE')) meetingType = 'GUIDANCE';
     else if (typeUpper.includes('OTHER')) meetingType = 'OTHER';
@@ -341,7 +235,7 @@ requestsRouter.post('/', requireAuth, requireRole('STUDENT', 'ADMIN'), uploadAtt
     res.status(201).json(formatRequest(meeting));
   } catch (err: any) {
     console.error('Error creating meeting request:', err);
-    res.status(500).json({ error: err.message || 'Server error while submitting request' });
+    res.status(500).json({ error: 'Server error while submitting request' });
   }
 });
 
@@ -387,13 +281,13 @@ requestsRouter.patch('/:id/accept', requireAuth, requireRole('PROFESSOR', 'ADMIN
         where: { id },
         data: {
           status: 'ACCEPTED',
-          professorRemark: req.body.professorRemark || 'Approved by faculty member.',
+          professorRemark: req.body?.professorRemark || 'Approved by faculty member.',
         },
         include: { student: { include: { studentProfile: true } }, professor: true },
       });
 
       return updated;
-    });
+    }, { isolationLevel: 'Serializable' });
 
     // Notify student
     await createNotification({
@@ -416,6 +310,9 @@ requestsRouter.patch('/:id/accept', requireAuth, requireRole('PROFESSOR', 'ADMIN
 
     res.json(formatRequest(result));
   } catch (err: any) {
+    if (err.code === 'P2034') {
+      return res.status(409).json({ error: 'The slot changed while accepting. Refresh and try again.' });
+    }
     if (err.message.startsWith('DOUBLE_BOOKING')) {
       return res.status(409).json({ error: err.message.replace('DOUBLE_BOOKING: ', '') });
     }
@@ -425,7 +322,8 @@ requestsRouter.patch('/:id/accept', requireAuth, requireRole('PROFESSOR', 'ADMIN
     if (err.message.startsWith('FORBIDDEN')) {
       return res.status(403).json({ error: err.message.replace('FORBIDDEN: ', '') });
     }
-    res.status(500).json({ error: err.message || 'Failed to accept request' });
+    if (err.status === 409) return res.status(409).json({ error: err.message });
+    res.status(500).json({ error: 'Failed to accept request' });
   }
 });
 
@@ -479,7 +377,7 @@ requestsRouter.patch('/:id/reject', requireAuth, requireRole('PROFESSOR', 'ADMIN
 
     res.json(formatRequest(updated));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to reject request' });
+    res.status(500).json({ error: 'Failed to reject request' });
   }
 });
 
@@ -487,7 +385,10 @@ requestsRouter.patch('/:id/reject', requireAuth, requireRole('PROFESSOR', 'ADMIN
 requestsRouter.patch('/:id/suggest-time', requireAuth, requireRole('PROFESSOR', 'ADMIN'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const { proposedDate, proposedSlot, proposedStart, proposedEnd, remark } = req.body;
+    const { proposedDate, proposedSlot, remark } = req.body || {};
+    if (!isMeetingDate(proposedDate) || !isMeetingSlot(proposedSlot)) {
+      return res.status(400).json({ error: 'A valid proposed date and slot are required' });
+    }
     const existing = await prisma.meetingRequest.findUnique({
       where: { id },
       include: { student: true, professor: true },
@@ -504,14 +405,17 @@ requestsRouter.patch('/:id/suggest-time', requireAuth, requireRole('PROFESSOR', 
       return res.status(409).json({ error: e.message });
     }
 
+    const conflict = await checkMeetingConflict(existing.professorId, existing.studentId, proposedDate, proposedSlot);
+    if (conflict.hasConflict) return res.status(409).json({ error: conflict.reason });
+    const proposed = getSlotStartEnd(proposedSlot);
     const updated = await prisma.meetingRequest.update({
       where: { id },
       data: {
         status: 'RESCHEDULE_PROPOSED',
-        proposedDate: proposedDate || existing.date,
-        proposedSlot: proposedSlot || existing.timeSlot,
-        proposedStart: proposedStart || null,
-        proposedEnd: proposedEnd || null,
+        proposedDate,
+        proposedSlot,
+        proposedStart: proposed.start,
+        proposedEnd: proposed.end,
         professorRemark: remark || `Proposed alternate slot: ${proposedDate} at ${proposedSlot}`,
       },
       include: { student: { include: { studentProfile: true } }, professor: true },
@@ -525,9 +429,15 @@ requestsRouter.patch('/:id/suggest-time', requireAuth, requireRole('PROFESSOR', 
       link: '/requests',
     });
 
+    await logAudit({
+      actorId: req.user!.id, actorName: req.user!.name, actorRole: req.user!.role,
+      action: 'REQUEST_RESCHEDULE_PROPOSED', entity: 'MeetingRequest', entityId: id,
+      details: `Consultation request #${id}`,
+    });
+
     res.json(formatRequest(updated));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to propose reschedule' });
+    res.status(500).json({ error: 'Failed to propose reschedule' });
   }
 });
 
@@ -535,7 +445,8 @@ requestsRouter.patch('/:id/suggest-time', requireAuth, requireRole('PROFESSOR', 
 requestsRouter.patch('/:id/respond-reschedule', requireAuth, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const { accept } = req.body;
+    const { accept } = req.body || {};
+    if (typeof accept !== 'boolean') return res.status(400).json({ error: 'accept must be a boolean' });
     const existing = await prisma.meetingRequest.findUnique({
       where: { id },
       include: { student: true, professor: true },
@@ -550,37 +461,58 @@ requestsRouter.patch('/:id/respond-reschedule', requireAuth, async (req: Request
       return res.status(409).json({ error: 'No reschedule proposal is pending for this request' });
     }
 
+    let updated;
     if (accept) {
-      const updated = await prisma.meetingRequest.update({
+      const date = existing.proposedDate || existing.date;
+      const timeSlot = existing.proposedSlot || existing.timeSlot;
+      if (!isMeetingDate(date) || !isMeetingSlot(timeSlot)) return res.status(409).json({ error: 'Invalid proposed date or slot' });
+      const conflict = await checkMeetingConflict(existing.professorId, existing.studentId, date, timeSlot);
+      if (conflict.hasConflict) return res.status(409).json({ error: conflict.reason });
+      const { start, end } = getSlotStartEnd(timeSlot);
+      updated = await prisma.meetingRequest.update({
         where: { id },
         data: {
           status: 'PENDING',
-          date: existing.proposedDate || existing.date,
-          timeSlot: existing.proposedSlot || existing.timeSlot,
+          date,
+          timeSlot,
+          startTime: start,
+          endTime: end,
+          proposedStart: null,
+          proposedEnd: null,
           proposedDate: null,
           proposedSlot: null,
         },
         include: { student: { include: { studentProfile: true } }, professor: true },
       });
-      res.json(formatRequest(updated));
     } else {
-      const updated = await prisma.meetingRequest.update({
+      updated = await prisma.meetingRequest.update({
         where: { id },
         data: { status: 'CANCELLED' },
         include: { student: { include: { studentProfile: true } }, professor: true },
       });
-      res.json(formatRequest(updated));
     }
+    await createNotification({
+      userId: existing.professorId, type: 'REQUEST',
+      title: accept ? 'Proposed Time Agreed' : 'Proposed Time Declined',
+      message: `${existing.student.name} ${accept ? 'agreed to' : 'declined'} the proposed consultation time.`,
+      link: '/requests',
+    });
+    await logAudit({
+      actorId: req.user!.id, actorName: req.user!.name, actorRole: req.user!.role,
+      action: accept ? 'REQUEST_RESCHEDULE_AGREED' : 'REQUEST_RESCHEDULE_DECLINED',
+      entity: 'MeetingRequest', entityId: id, details: `Consultation request #${id}`,
+    });
+    res.json(formatRequest(updated));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to respond to reschedule' });
+    res.status(500).json({ error: 'Failed to respond to reschedule' });
   }
 });
 
 // PATCH /api/requests/:id/reschedule (Student updates time while pending)
-requestsRouter.patch('/:id/reschedule', requireAuth, async (req: Request, res: Response) => {
+async function reschedulePendingRequest(req: Request, res: Response) {
   try {
     const id = req.params.id as string;
-    const { newDate, newSlot } = req.body;
+    const { newDate = req.body?.date, newSlot = req.body?.timeSlot } = req.body || {};
     const existing = await prisma.meetingRequest.findUnique({
       where: { id },
       include: { student: true, professor: true },
@@ -595,7 +527,10 @@ requestsRouter.patch('/:id/reschedule', requireAuth, async (req: Request, res: R
       return res.status(409).json({ error: 'Only pending requests can be rescheduled by the student' });
     }
 
-    const conflict = await checkConflictInternal(existing.professorId, existing.studentId, newDate, newSlot);
+    if (!isMeetingDate(newDate) || !isMeetingSlot(newSlot)) {
+      return res.status(400).json({ error: 'A valid date and slot are required' });
+    }
+    const conflict = await checkMeetingConflict(existing.professorId, existing.studentId, newDate, newSlot);
     if (conflict.hasConflict) {
       return res.status(409).json({ error: conflict.reason });
     }
@@ -605,6 +540,8 @@ requestsRouter.patch('/:id/reschedule', requireAuth, async (req: Request, res: R
       data: {
         date: newDate,
         timeSlot: newSlot,
+        startTime: getSlotStartEnd(newSlot).start,
+        endTime: getSlotStartEnd(newSlot).end,
         status: 'PENDING',
       },
       include: { student: { include: { studentProfile: true } }, professor: true },
@@ -618,11 +555,18 @@ requestsRouter.patch('/:id/reschedule', requireAuth, async (req: Request, res: R
       link: '/requests',
     });
 
+    await logAudit({
+      actorId: req.user!.id, actorName: req.user!.name, actorRole: req.user!.role,
+      action: 'REQUEST_RESCHEDULED', entity: 'MeetingRequest', entityId: id,
+      details: `Consultation request #${id}`,
+    });
+
     res.json(formatRequest(updated));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to reschedule request' });
+    res.status(500).json({ error: 'Failed to reschedule request' });
   }
-});
+}
+requestsRouter.patch('/:id/reschedule', requireAuth, reschedulePendingRequest);
 
 // PATCH /api/requests/:id/cancel (Student cancels request)
 requestsRouter.patch('/:id/cancel', requireAuth, async (req: Request, res: Response) => {
@@ -660,9 +604,14 @@ requestsRouter.patch('/:id/cancel', requireAuth, async (req: Request, res: Respo
       details: `Cancelled consultation request #${existing.id}`,
     });
 
+    await createNotification({
+      userId: existing.professorId, type: 'REQUEST', title: 'Meeting Cancelled',
+      message: `${existing.student.name} cancelled their consultation request.`, link: '/requests',
+    });
+
     res.json(formatRequest(updated));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to cancel request' });
+    res.status(500).json({ error: 'Failed to cancel request' });
   }
 });
 
@@ -687,12 +636,13 @@ requestsRouter.get('/:id/attachment', requireAuth, async (req: Request, res: Res
     // Cloud driver: return presigned URL or redirect
     if (config.storageDriver === 's3' || config.storageDriver === 'gcs') {
       const filename = path.basename(request.attachmentUrl);
-      const downloadUrl = await storageService.getDownloadUrl(filename, request.attachmentName || filename);
+      const downloadUrl = await storageService.getDownloadUrl(`attachments/${filename}`, request.attachmentName || filename);
       return res.redirect(downloadUrl);
     }
 
     const filename = path.basename(request.attachmentUrl);
-    const filePath = path.join(uploadsDir, filename);
+    const subfolder = request.attachmentUrl.startsWith('/uploads/attachments/') ? 'attachments' : '';
+    const filePath = path.join(uploadsDir, subfolder, filename);
 
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File on disk not found' });
@@ -704,86 +654,5 @@ requestsRouter.get('/:id/attachment', requireAuth, async (req: Request, res: Res
   }
 });
 
-// General update endpoint for backward compatibility with frontend: PATCH /api/requests/:id
-requestsRouter.patch('/:id', requireAuth, async (req: Request, res: Response) => {
-  try {
-    const id = req.params.id as string;
-    const { status, professorRemark, rescheduledSlot, rescheduledDate, date, timeSlot } = req.body;
-    const existing = await prisma.meetingRequest.findUnique({
-      where: { id },
-      include: { student: true, professor: true },
-    });
-    if (!existing) return res.status(404).json({ error: 'Meeting request not found' });
-
-    // Double booking check if accepting
-    if (status === 'accepted' || status === 'ACCEPTED') {
-      const conflict = await checkConflictInternal(existing.professorId, existing.studentId, existing.date, existing.timeSlot || '');
-      if (conflict.hasConflict && conflict.type === 'PROFESSOR_MEETING_BUSY') {
-        return res.status(409).json({ error: conflict.reason });
-      }
-    }
-
-    const data: any = {};
-    if (status) data.status = status.toUpperCase();
-    if (professorRemark !== undefined) data.professorRemark = professorRemark;
-    if (rescheduledDate) data.date = rescheduledDate;
-    if (rescheduledSlot) data.timeSlot = rescheduledSlot;
-
-    const updated = await prisma.meetingRequest.update({
-      where: { id },
-      data,
-      include: { student: { include: { studentProfile: true } }, professor: true },
-    });
-
-    // Notify if status changed
-    if (status === 'accepted' || status === 'ACCEPTED') {
-      await createNotification({
-        userId: existing.studentId,
-        type: 'REQUEST',
-        title: 'Meeting Accepted',
-        message: `${existing.professor.name} accepted your consultation request for ${existing.date} (${existing.timeSlot}).`,
-        link: '/requests',
-      });
-      await logAudit({
-        actorId: existing.professorId,
-        actorName: existing.professor.name,
-        actorRole: 'PROFESSOR',
-        action: 'REQUEST_ACCEPTED',
-        entity: 'MeetingRequest',
-        entityId: existing.id,
-        details: `Accepted request #${existing.id} from student ${existing.student.name}`,
-      });
-    } else if (status === 'rejected' || status === 'REJECTED') {
-      await createNotification({
-        userId: existing.studentId,
-        type: 'REQUEST',
-        title: 'Meeting Declined',
-        message: `${existing.professor.name} declined your meeting request. Reason: ${professorRemark || 'Not available'}`,
-        link: '/requests',
-      });
-      await logAudit({
-        actorId: existing.professorId,
-        actorName: existing.professor.name,
-        actorRole: 'PROFESSOR',
-        action: 'REQUEST_REJECTED',
-        entity: 'MeetingRequest',
-        entityId: existing.id,
-        details: `Declined request #${existing.id} with remark: ${professorRemark}`,
-      });
-    } else if (status === 'cancelled' || status === 'CANCELLED') {
-      await logAudit({
-        actorId: existing.studentId,
-        actorName: existing.student.name,
-        actorRole: 'STUDENT',
-        action: 'REQUEST_CANCELLED',
-        entity: 'MeetingRequest',
-        entityId: existing.id,
-        details: `Cancelled consultation request #${existing.id}`,
-      });
-    }
-
-    res.json(formatRequest(updated));
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to update meeting request' });
-  }
-});
+// Compatibility endpoint for student edits. Status changes use the dedicated routes.
+requestsRouter.patch('/:id', requireAuth, reschedulePendingRequest);

@@ -1,4 +1,6 @@
 import { Router, Request, Response } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+import { requireRole } from '../middleware/roles.js';
 import { prisma } from '../prisma.js';
 
 export const classroomsRouter = Router();
@@ -106,7 +108,7 @@ classroomsRouter.get('/:id', async (req: Request, res: Response) => {
 });
 
 // POST /api/classrooms (support creating classrooms directly via /api/classrooms)
-classroomsRouter.post('/', async (req: Request, res: Response) => {
+classroomsRouter.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response) => {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
@@ -162,7 +164,7 @@ classroomsRouter.post('/', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/classrooms/:id
-classroomsRouter.delete('/:id', async (req: Request, res: Response) => {
+classroomsRouter.delete('/:id', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     await prisma.classroom.delete({ where: { id } });

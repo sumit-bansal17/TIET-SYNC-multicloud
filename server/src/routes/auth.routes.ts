@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import { signSession } from '../utils/session.js';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../prisma.js';
@@ -20,14 +20,6 @@ const loginLimiter = rateLimit({
   skip: () => process.env.NODE_ENV === 'test',
 });
 
-function signToken(user: { id: string; role: string }) {
-  return jwt.sign({ id: user.id, role: user.role }, config.jwtSecret, {
-    expiresIn: '7d',
-    issuer: config.jwtIssuer,
-    audience: config.jwtAudience,
-  });
-}
-
 function setAuthCookie(res: Response, token: string) {
   res.cookie(config.cookieName, token, {
     httpOnly: true,
@@ -43,7 +35,6 @@ const universityEmail = (val: string) => {
     email.endsWith('.edu') ||
     email.endsWith('.ac.in') ||
     email.endsWith('@thapar.edu') ||
-    email.includes('@thapar.edu') ||
     email.endsWith('@demo.com')
   );
 };
@@ -173,7 +164,7 @@ authRouter.post('/register', validateBody(registerSchema), async (req: Request, 
       });
     }
 
-    const token = signToken(newUser);
+    const token = signSession(newUser);
     setAuthCookie(res, token);
 
     await logAudit({
@@ -192,7 +183,7 @@ authRouter.post('/register', validateBody(registerSchema), async (req: Request, 
     });
   } catch (err: any) {
     console.error('Registration error:', err);
-    res.status(500).json({ error: err.message || 'Internal server error during registration' });
+    res.status(500).json({ error: 'Internal server error during registration' });
   }
 });
 
@@ -232,7 +223,7 @@ authRouter.post('/login', loginLimiter, validateBody(loginSchema), async (req: R
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    const token = signToken(user);
+    const token = signSession(user);
     setAuthCookie(res, token);
 
     await logAudit({
@@ -251,7 +242,7 @@ authRouter.post('/login', loginLimiter, validateBody(loginSchema), async (req: R
     });
   } catch (err: any) {
     console.error('Login error:', err);
-    res.status(500).json({ error: err.message || 'Internal server error during login' });
+    res.status(500).json({ error: 'Internal server error during login' });
   }
 });
 
@@ -281,7 +272,7 @@ authRouter.get('/me', requireAuth, async (req: Request, res: Response) => {
 
     res.json(formatUserResponse(user));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to fetch current user' });
+    res.status(500).json({ error: 'Failed to fetch current user' });
   }
 });
 
@@ -315,6 +306,6 @@ authRouter.patch('/change-password', requireAuth, validateBody(changePasswordSch
 
     res.json({ success: true, message: 'Password updated successfully' });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to update password' });
+    res.status(500).json({ error: 'Failed to update password' });
   }
 });

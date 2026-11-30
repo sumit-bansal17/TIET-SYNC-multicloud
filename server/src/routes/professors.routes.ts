@@ -107,7 +107,7 @@ professorsRouter.get('/:id/availability', requireAuth, async (req: Request, res:
     if (!result) return res.status(404).json({ error: 'Professor not found' });
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to compute availability' });
+    res.status(500).json({ error: 'Failed to compute availability' });
   }
 });
 
@@ -147,7 +147,7 @@ professorsRouter.patch('/me', requireAuth, requireRole('PROFESSOR'), validateBod
 
     res.json(formatProfessorCard(user));
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to update professor profile' });
+    res.status(500).json({ error: 'Failed to update professor profile' });
   }
 });
 
@@ -176,6 +176,6 @@ professorsRouter.get('/:id', async (req: Request, res: Response) => {
       blockedDates: prof.professorProfile?.blockedDates || [],
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Error fetching professor profile' });
+    res.status(500).json({ error: 'Error fetching professor profile' });
   }
 });

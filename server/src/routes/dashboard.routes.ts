@@ -1,12 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../prisma.js';
+import { requireRole } from '../middleware/roles.js';
 import { requireAuth } from '../middleware/auth.js';
 import { getDayOfWeekIndex, getDayName, TIME_SLOTS } from '../utils/slots.js';
 
 export const dashboardRouter = Router();
 
 // GET /api/dashboard/student
-dashboardRouter.get('/student', requireAuth, async (req: Request, res: Response) => {
+dashboardRouter.get('/student', requireAuth, requireRole('STUDENT'), async (req: Request, res: Response) => {
   try {
     const studentId = req.user!.id;
     const todayStr = new Date().toISOString().split('T')[0];
@@ -64,7 +65,7 @@ dashboardRouter.get('/student', requireAuth, async (req: Request, res: Response)
 });
 
 // GET /api/dashboard/professor
-dashboardRouter.get('/professor', requireAuth, async (req: Request, res: Response) => {
+dashboardRouter.get('/professor', requireAuth, requireRole('PROFESSOR'), async (req: Request, res: Response) => {
   try {
     const profId = req.user!.id;
     const todayStr = new Date().toISOString().split('T')[0];
@@ -113,7 +114,7 @@ dashboardRouter.get('/professor', requireAuth, async (req: Request, res: Respons
 });
 
 // GET /api/dashboard/admin
-dashboardRouter.get('/admin', requireAuth, async (req: Request, res: Response) => {
+dashboardRouter.get('/admin', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response) => {
   try {
     const [totalStudents, totalProfessors, totalClassrooms, totalDepartments, requestsByStatus, recentLogs] = await Promise.all([
       prisma.user.count({ where: { role: 'STUDENT', status: 'ACTIVE' } }),

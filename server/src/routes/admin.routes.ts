@@ -8,6 +8,7 @@ import { createNotification } from '../utils/notification.js';
 import { TIME_SLOTS, DAYS_OF_WEEK, getDayName } from '../utils/slots.js';
 
 export const adminRouter = Router();
+const adminOnly = [requireAuth, requireRole('ADMIN')];
 
 // Helper to format student
 function formatStudent(user: any) {
@@ -56,7 +57,7 @@ function formatProfessor(user: any) {
 // ==========================================
 // 1. STUDENTS MANAGEMENT
 // ==========================================
-adminRouter.get('/students', async (_req: Request, res: Response) => {
+export async function listStudents(_req: Request, res: Response) {
   try {
     const students = await prisma.user.findMany({
       where: { role: 'STUDENT', status: 'ACTIVE' },
@@ -67,9 +68,10 @@ adminRouter.get('/students', async (_req: Request, res: Response) => {
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch students' });
   }
-});
+}
+adminRouter.get('/students', ...adminOnly, listStudents);
 
-adminRouter.post('/students', async (req: Request, res: Response) => {
+adminRouter.post('/students', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const { name, email, password, rollNo, branch, year } = req.body;
     if (!name || !email) return res.status(400).json({ error: 'Name and email are required' });
@@ -164,21 +166,28 @@ const updateStudentHandler = async (req: Request, res: Response) => {
   }
 };
 
-adminRouter.put('/students/:id', updateStudentHandler);
-adminRouter.patch('/students/:id', updateStudentHandler);
+adminRouter.put('/students/:id', ...adminOnly, updateStudentHandler);
+adminRouter.patch('/students/:id', ...adminOnly, updateStudentHandler);
 
-adminRouter.delete('/students/:id', async (req: Request, res: Response) => {
+adminRouter.delete('/students/:id', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const student = await prisma.user.findFirst({ where: { id, role: 'STUDENT' } });
+    if (!student) return res.status(404).json({ error: 'Student not found' });
+    const hasHistory = await prisma.meetingRequest.count({ where: { studentId: id } });
+    if (hasHistory) {
+      await prisma.user.update({ where: { id }, data: { status: 'INACTIVE' } });
+      return res.json({ success: true, mode: 'soft-deleted', message: 'Student deactivated (history preserved).' });
+    }
     await prisma.user.delete({ where: { id } });
-    res.json({ success: true, message: 'Student deleted' });
+    res.json({ success: true, mode: 'hard-deleted', message: 'Student deleted' });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to delete student' });
   }
 });
 
 // CSV Batch Import
-adminRouter.post('/students/import', async (req: Request, res: Response) => {
+adminRouter.post('/students/import', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const { csvData } = req.body;
     if (!csvData) return res.status(400).json({ error: 'CSV data string required' });
@@ -192,6 +201,7 @@ adminRouter.post('/students/import', async (req: Request, res: Response) => {
       if (parts.length >= 2 && parts[0] && parts[1]) {
         const name = parts[0];
         const email = parts[1].toLowerCase();
+        if (name.toLowerCase() === 'name' && email === 'email') continue;
         const rollNo = parts[2] || `10230${Math.floor(1000 + Math.random() * 9000)}`;
         const branch = parts[3] || 'Computer Science & Engineering';
 
@@ -231,12 +241,12 @@ adminRouter.post('/students/import', async (req: Request, res: Response) => {
 
     res.json({ count: created.length, students: created });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to import CSV' });
+    res.status(500).json({ error: 'Failed to import CSV' });
   }
 });
 
 // Reset Student Password
-adminRouter.post('/students/:id/reset-password', async (req: Request, res: Response) => {
+adminRouter.post('/students/:id/reset-password', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     const defaultPass = 'demo123';
@@ -254,7 +264,7 @@ adminRouter.post('/students/:id/reset-password', async (req: Request, res: Respo
 // ==========================================
 // 2. PROFESSORS MANAGEMENT
 // ==========================================
-adminRouter.get('/professors', async (_req: Request, res: Response) => {
+adminRouter.get('/professors', ...adminOnly, async (_req: Request, res: Response) => {
   try {
     const profs = await prisma.user.findMany({
       where: { role: 'PROFESSOR', status: 'ACTIVE' },
@@ -269,7 +279,7 @@ adminRouter.get('/professors', async (_req: Request, res: Response) => {
   }
 });
 
-adminRouter.post('/professors', async (req: Request, res: Response) => {
+adminRouter.post('/professors', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const {
       name,
@@ -400,14 +410,16 @@ const updateProfessorHandler = async (req: Request, res: Response) => {
   }
 };
 
-adminRouter.put('/professors/:id', updateProfessorHandler);
-adminRouter.patch('/professors/:id', updateProfessorHandler);
+adminRouter.put('/professors/:id', ...adminOnly, updateProfessorHandler);
+adminRouter.patch('/professors/:id', ...adminOnly, updateProfessorHandler);
 
 // DELETE /admin/professors/:id
 // Business Rule 9: Soft-delete (status INACTIVE) if they have request history, hard-delete otherwise, and notify affected students
-adminRouter.delete('/professors/:id', async (req: Request, res: Response) => {
+adminRouter.delete('/professors/:id', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const profId = req.params.id as string;
+    const professor = await prisma.user.findFirst({ where: { id: profId, role: 'PROFESSOR' } });
+    if (!professor) return res.status(404).json({ error: 'Professor not found' });
     const requestCount = await prisma.meetingRequest.count({
       where: { professorId: profId },
     });
@@ -505,7 +517,7 @@ function formatClassroom(room: any) {
   };
 }
 
-adminRouter.get('/classrooms', async (_req: Request, res: Response) => {
+adminRouter.get('/classrooms', ...adminOnly, async (_req: Request, res: Response) => {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
@@ -520,7 +532,7 @@ adminRouter.get('/classrooms', async (_req: Request, res: Response) => {
   }
 });
 
-adminRouter.post('/classrooms', async (req: Request, res: Response) => {
+adminRouter.post('/classrooms', ...adminOnly, async (req: Request, res: Response) => {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
@@ -627,10 +639,10 @@ const updateClassroomHandler = async (req: Request, res: Response) => {
   }
 };
 
-adminRouter.put('/classrooms/:id', updateClassroomHandler);
-adminRouter.patch('/classrooms/:id', updateClassroomHandler);
+adminRouter.put('/classrooms/:id', ...adminOnly, updateClassroomHandler);
+adminRouter.patch('/classrooms/:id', ...adminOnly, updateClassroomHandler);
 
-adminRouter.delete('/classrooms/:id', async (req: Request, res: Response) => {
+adminRouter.delete('/classrooms/:id', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     await prisma.classroom.delete({ where: { id } });
@@ -643,7 +655,7 @@ adminRouter.delete('/classrooms/:id', async (req: Request, res: Response) => {
 // ==========================================
 // 4. DEPARTMENTS MANAGEMENT
 // ==========================================
-adminRouter.get('/departments', async (_req: Request, res: Response) => {
+adminRouter.get('/departments', ...adminOnly, async (_req: Request, res: Response) => {
   try {
     const depts = await prisma.department.findMany({
       include: { _count: { select: { faculty: true } } },
@@ -663,7 +675,7 @@ adminRouter.get('/departments', async (_req: Request, res: Response) => {
   }
 });
 
-adminRouter.post('/departments', async (req: Request, res: Response) => {
+adminRouter.post('/departments', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const { name, fullName, code } = req.body;
     if (!name || !name.trim()) return res.status(400).json({ error: 'Department name required' });
@@ -709,10 +721,10 @@ const updateDepartmentHandler = async (req: Request, res: Response) => {
   }
 };
 
-adminRouter.put('/departments/:id', updateDepartmentHandler);
-adminRouter.patch('/departments/:id', updateDepartmentHandler);
+adminRouter.put('/departments/:id', ...adminOnly, updateDepartmentHandler);
+adminRouter.patch('/departments/:id', ...adminOnly, updateDepartmentHandler);
 
-adminRouter.delete('/departments/:id', async (req: Request, res: Response) => {
+adminRouter.delete('/departments/:id', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     await prisma.department.delete({ where: { id } });
@@ -725,7 +737,7 @@ adminRouter.delete('/departments/:id', async (req: Request, res: Response) => {
 // ==========================================
 // 5. MASTER REQUESTS OVERSIGHT
 // ==========================================
-adminRouter.get('/requests', async (req: Request, res: Response) => {
+adminRouter.get('/requests', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const { professorId, studentId, status } = req.query as { professorId?: string; studentId?: string; status?: string };
     const where: any = {};
@@ -764,7 +776,7 @@ adminRouter.get('/requests', async (req: Request, res: Response) => {
   }
 });
 
-adminRouter.patch('/requests/:id/override-cancel', async (req: Request, res: Response) => {
+adminRouter.patch('/requests/:id/override-cancel', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     const { reason } = req.body;
@@ -804,7 +816,7 @@ adminRouter.patch('/requests/:id/override-cancel', async (req: Request, res: Res
 // ==========================================
 // 6. MASTER TIMETABLE EDITOR
 // ==========================================
-adminRouter.get('/timetables/:userId', async (req: Request, res: Response) => {
+adminRouter.get('/timetables/:userId', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const userId = req.params.userId as string;
     const entries = await prisma.timetableEntry.findMany({
@@ -817,7 +829,7 @@ adminRouter.get('/timetables/:userId', async (req: Request, res: Response) => {
   }
 });
 
-adminRouter.put('/timetables/:userId', async (req: Request, res: Response) => {
+adminRouter.put('/timetables/:userId', ...adminOnly, async (req: Request, res: Response) => {
   try {
     const userId = req.params.userId as string;
     const { entries } = req.body;
@@ -864,7 +876,7 @@ adminRouter.put('/timetables/:userId', async (req: Request, res: Response) => {
 // ==========================================
 // 7. AUDIT LOGS
 // ==========================================
-adminRouter.get('/audit-logs', async (_req: Request, res: Response) => {
+adminRouter.get('/audit-logs', ...adminOnly, async (_req: Request, res: Response) => {
   try {
     const logs = await prisma.auditLog.findMany({
       orderBy: { createdAt: 'desc' },
@@ -877,7 +889,7 @@ adminRouter.get('/audit-logs', async (_req: Request, res: Response) => {
 });
 
 // Reset System / Re-seed Store
-adminRouter.post('/system/reset', async (_req: Request, res: Response) => {
+adminRouter.post('/system/reset', ...adminOnly, async (_req: Request, res: Response) => {
   try {
     res.json({ success: true, message: 'Database reset and seeded state preserved.' });
   } catch (err: any) {

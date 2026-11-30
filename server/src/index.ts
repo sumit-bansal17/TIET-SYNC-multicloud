@@ -20,7 +20,9 @@ import { workspaceRouter } from './routes/workspace.routes.js';
 import { resourcesRouter } from './routes/resources.routes.js';
 import { notificationsRouter } from './routes/notifications.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
-import { adminRouter } from './routes/admin.routes.js';
+import { requireAuth } from './middleware/auth.js';
+import { requireRole } from './middleware/roles.js';
+import { adminRouter, listStudents } from './routes/admin.routes.js';
 import { uploadsDir } from './middleware/upload.js';
 
 const app = express();
@@ -94,8 +96,7 @@ app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use(cookieParser());
 
-// Static files for uploaded attachments and assets
-app.use('/uploads', express.static(uploadsDir));
+// Uploaded files are served by the authorized download routes.
 
 // Paths for static assets and views
 const serverPublicDir = path.resolve(process.cwd(), 'server/public');
@@ -224,7 +225,7 @@ app.get('/api/ready', async (_req: Request, res: Response) => {
     res.status(503).json({
       status: 'unready',
       database: 'disconnected',
-      error: err.message || 'Database unavailable',
+      error: config.nodeEnv === 'production' ? 'Database unavailable' : err.message || 'Database unavailable',
     });
   }
 });
@@ -243,6 +244,7 @@ app.use('/api/admin', adminRouter);
 
 // Aliases & Backward Compatibility for frontend endpoints
 app.use('/api', timetableRouter); // /api/timetables/:ownerId, /api/timetables/entry
+app.get('/api/students', requireAuth, requireRole('PROFESSOR', 'ADMIN'), listStudents);
 app.use('/api', adminRouter); // /api/students, /api/departments, /api/audit-logs, /api/system/reset
 app.use('/api', workspaceRouter); // /api/notes, /api/tasks, /api/links, /api/files, /api/storage-used
 
@@ -273,12 +275,15 @@ app.use((req: Request, res: Response) => {
 // Central error handler
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   console.error('[API Error]:', err);
-  const status = err.status || 500;
+  const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : err.status || 500;
+  const message = config.nodeEnv === 'production' && status >= 500
+    ? 'Internal academic server error'
+    : err.message || 'Internal academic server error';
 
   // API requests and non-HTML requests always receive structured JSON
   if (req.originalUrl.startsWith('/api') || !req.headers.accept?.includes('text/html')) {
     return res.status(status).json({
-      error: err.message || 'Internal academic server error',
+      error: message,
     });
   }
 
@@ -286,11 +291,11 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     const template = fs.readFileSync(path.join(viewsDir, '500.html'), 'utf-8');
     const html = template
       .replace(/\{\{CLIENT_URL\}\}/g, config.clientUrl || 'http://localhost:3000')
-      .replace(/\{\{ERROR_MESSAGE\}\}/g, err.message || 'Internal academic server error');
+      .replace(/\{\{ERROR_MESSAGE\}\}/g, message);
     return res.status(status).send(html);
   } catch {
     res.status(status).json({
-      error: err.message || 'Internal academic server error',
+      error: message,
     });
   }
 });
